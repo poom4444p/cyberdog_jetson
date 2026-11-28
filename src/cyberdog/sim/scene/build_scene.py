@@ -19,6 +19,10 @@ measuring the world, and they were measuring the planner's opinion of it, a
 corridor 0.6 m narrower than the one that exists. So the walls are eroded back
 by the same inflation before they are drawn. The planning grids are untouched
 -- they should be inflated, that is their job.
+
+Measured 11-25: the corridor as drawn is 2.70 m, not the designed 2.80 m (about one
+5 cm grid cell lost on each inner face when the map is rasterised). obstacles.WALL_Y
+matches the drawn walls.
 """
 import math
 import os
