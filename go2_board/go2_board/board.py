@@ -21,6 +21,7 @@ class Board:
         self.clock, self.sleep = clock, sleep
         self.safety = Safety(stale_s)
         self.stats = {"ticks": 0, "late": 0, "sent": 0}
+        self.last_error = None
 
     def tick(self, controller):
         """One read-filter-write. Returns the command sent, or None."""
@@ -31,7 +32,12 @@ class Board:
             try:
                 cmd = controller.step(state, now)
             except Exception as e:          # a crash must not stop the motors' loop
-                print(f"[board] controller raised {type(e).__name__}: {e}")
+                msg = f"{type(e).__name__}: {e}"
+                if msg != self.last_error:       # not 500 lines a second
+                    print(f"[board] controller raised {msg}")
+                self.last_error = msg
+        if cmd is not None:
+            self.last_error = None
         was = self.safety.tripped
         out = self.safety.filter(cmd, state, now)
         if self.safety.tripped and not was:
