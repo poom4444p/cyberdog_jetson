@@ -93,7 +93,7 @@ def test_vlm_latency_option_takes_seconds_or_measured():
     # arrived already behind the dog (cafeteria, twin + VAMOS).
     assert rb.vlm_latency_arg("1.8") == 1.8
     assert rb.vlm_latency_arg("measured") is None
-    assert 2.5 <= rb.VLM_LATENCY <= 3.2                  # HIL 11-11: 2.7-3.2 s
+    assert 1.5 <= rb.VLM_LATENCY <= 2.2                  # merged model on the J4012: 1.8 s
 
 
 def test_latency_is_measured_on_robot_time():
@@ -110,16 +110,16 @@ def test_latency_is_measured_on_robot_time():
 
 def test_speed_cap_follows_the_vamos_cycle():
     run, _ = stub()
-    # Before any answer: the expected latency, here VLM_LATENCY (2.8 s).
-    assert abs(run.vlm_speed_cap() - 2.9 / 5.6) < 1e-9
+    # Before any answer: the expected latency, here VLM_LATENCY (1.8 s).
+    assert abs(run.vlm_speed_cap() - 2.9 / 3.6) < 1e-9
     run.vlm_lat = [2.6]                         # J4012 with the shared prefill
     assert abs(run.vlm_speed_cap() - 2.9 / 5.2) < 1e-9      # ~0.56 m/s
     run.vlm_lat = [2.6, 4.6]                    # one slow answer: the slowest counts
     assert abs(run.vlm_speed_cap() - 2.9 / 9.2) < 1e-9
     assert run.vlm["cap_min"] == run.vlm_speed_cap()
-    run.vlm_latency = 1.8                       # --vlm-latency is the default only
+    run.vlm_latency = 2.8                       # --vlm-latency is the default only
     run.vlm_lat = []
-    assert abs(run.vlm_speed_cap() - 2.9 / 3.6) < 1e-9
+    assert abs(run.vlm_speed_cap() - 2.9 / 5.6) < 1e-9
 
 
 def test_vamos_is_asked_back_to_back():
