@@ -150,12 +150,13 @@ VLM_STOP_D = 0.4          # m to stop from walking pace
 VLM_CAP_N = 5             # the cap goes on the slowest of the last this many answers
 
 # Seconds a VAMOS answer takes to come back on the dog: asked to answered on
-# the J4012, VAMOS on its GPU (HIL 11-11: 2.7, 3.2, 2.9 s mean per route). The
+# the J4012, VAMOS on its GPU (the merged model: 1.8 s; the base model, HIL
+# 11-11: 2.7, 3.2, 2.9 s mean per route). The
 # twin's default, in sim time. Not the call's own wall-clock time: from the Mac
 # that goes through the tunnel and the USB link, ~4.7 s, and in that the dog
 # walked 3.3 m -- past where every path VAMOS drew (1.2-4 m ahead) began, so
 # 19 of 25 were rejected as already behind it (cafeteria, twin + VAMOS).
-VLM_LATENCY = 2.8
+VLM_LATENCY = 1.8
 
 # Shadow mode: a proposal whose heading is further than this off the map's
 # steering target is logged as the dream wanting to go somewhere else.
