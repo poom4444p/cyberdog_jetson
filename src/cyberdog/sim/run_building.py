@@ -148,6 +148,15 @@ PLAN_HOLD_S = 0.5
 VLM_REACH_D = 3.3         # m ahead VAMOS plans (chosen path end, median)
 VLM_STOP_D = 0.4          # m to stop from walking pace
 VLM_CAP_N = 5             # the cap goes on the slowest of the last this many answers
+
+# Seconds a VAMOS answer takes to come back on the dog: asked to answered on
+# the J4012, VAMOS on its GPU (HIL 11-11: 2.7, 3.2, 2.9 s mean per route). The
+# twin's default, in sim time. Not the call's own wall-clock time: from the Mac
+# that goes through the tunnel and the USB link, ~4.7 s, and in that the dog
+# walked 3.3 m -- past where every path VAMOS drew (1.2-4 m ahead) began, so
+# 19 of 25 were rejected as already behind it (cafeteria, twin + VAMOS).
+VLM_LATENCY = 2.8
+
 # Shadow mode: a proposal whose heading is further than this off the map's
 # steering target is logged as the dream wanting to go somewhere else.
 SHADOW_DISAGREE = math.radians(15)
@@ -3790,10 +3799,10 @@ class Run:
                 # the way the dog came, which is the one direction it has
                 # already been. Only if that is still clear: reversing blind
                 # into a corridor is how a guide dog trips somebody up.
-                behind = (x - BACK_STEP * math.cos(yaw),
-                          y - BACK_STEP * math.sin(yaw))
-                if (live.detected_at(*behind) > ROBOT_R
-                        and live.static_at(*behind) > perception.STATIC_MIN
+                back = (x - BACK_STEP * math.cos(yaw),
+                        y - BACK_STEP * math.sin(yaw))
+                if (live.detected_at(*back) > ROBOT_R
+                        and live.static_at(*back) > perception.STATIC_MIN
                         and not blind_ahead(scan_xyz, (x, y, yaw), behind=True)
                         and not something_behind(live.points, (x, y, yaw))):
                     speed, err = -BACK_V, 0.0
@@ -4358,15 +4367,6 @@ class Run:
         self.glide(self.router.stair_stop(to_floor), 0.0, levels.floor_z(to_floor))
         self.on_stairs = False
         self.stair_flights += len(flights)
-
-
-# Seconds a VAMOS answer takes to come back on the dog: asked to answered on
-# the J4012, VAMOS on its GPU (HIL 11-11: 2.7, 3.2, 2.9 s mean per route). The
-# twin's default, in sim time. Not the call's own wall-clock time: from the Mac
-# that goes through the tunnel and the USB link, ~4.7 s, and in that the dog
-# walked 3.3 m -- past where every path VAMOS drew (1.2-4 m ahead) began, so
-# 19 of 25 were rejected as already behind it (cafeteria, twin + VAMOS).
-VLM_LATENCY = 2.8
 
 
 def vlm_latency_arg(text):
