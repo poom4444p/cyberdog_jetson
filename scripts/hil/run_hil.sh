@@ -204,7 +204,9 @@ case "${1:-}" in
     fi
     # Of vendor/VAMOS only the server goes: onboard.sh runs VAMOS from it, so the
     # board's server is the one in this repo (it was a hand-kept copy in ~/vamos).
-    rsync -a --exclude __pycache__ --exclude .pytest_cache --exclude '*.egg-info' --exclude .git \
+    # --delete: a file removed from the repo goes from the board too (a stale test there
+    # once failed the board's pytest). Excluded paths are never deleted; VERSION is rewritten below.
+    rsync -a --delete --exclude /VERSION --exclude __pycache__ --exclude .pytest_cache --exclude '*.egg-info' --exclude .git \
         --exclude /models --exclude /output --exclude /datasets \
         --include '/vendor/VAMOS/server/***' --exclude '/vendor/VAMOS/*' \
         --exclude '*.docx' --exclude '*.pptx' --exclude /vamos_train.tgz \
