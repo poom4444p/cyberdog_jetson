@@ -117,7 +117,8 @@ board on the J4012, which only a fall showed; one repo means one commit for both
 The board has no `.git`, so `sync` also writes `~/cyberdog_jetson/VERSION`
 (branch, commit, uncommitted count, time); `onboard.sh` prints it as `code:`
 in the board log, the brain log and `status`. Files deleted from the repo are
-not deleted on the board (no `--delete`).
+deleted on the board too (`--delete`); `models/`, `output/`, `datasets/` and the
+rest of `vendor/VAMOS` are excluded, so they are never touched.
 
 - **`walk`** (about a minute): the board stands, walks 4 s at 0.54 m/s and
   0.47 rad/s, and stands again, driven by go2_board's `brain_cli.py`, no brain.
