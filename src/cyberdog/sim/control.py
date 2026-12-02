@@ -70,6 +70,56 @@ def advance(i, x, y, waypoints):
     return i
 
 
+def seg_point(p, a, b):
+    """(nearest point to `p` on segment a-b, its distance from `p`)."""
+    sx, sy = b[0] - a[0], b[1] - a[1]
+    seg = sx * sx + sy * sy
+    t = 0.0 if seg < 1e-9 else max(0.0, min(1.0, ((p[0] - a[0]) * sx + (p[1] - a[1]) * sy) / seg))
+    q = (a[0] + t * sx, a[1] + t * sy)
+    return q, math.dist(p, q)
+
+
+# Passed on the other side. advance() only counts a waypoint passed by
+# reaching it or by getting past the end of its own segment, and a detour
+# round something on the route can do neither: the route went round the
+# floor-1 wing trolley on its east (a jog east to x 39.6-39.8), the detour
+# took the west (x 38.1), and past the trolley the dog stood at (38.0, 35.3)
+# with the index still on the jog -- 3 m BEHIND it. pick_destination then took
+# that waypoint as the 2-4 m goal (`off 154deg`, ALIGN), the detour led away
+# from the cafeteria, and every run of round I ended "no route" (HIL 12-02).
+# So: off its current segment by SKIP_OFF or more (a detour, not lane-keeping
+# or a jog in the route), a later segment within SKIP_ARC of route ahead that
+# the dog is beside (within SKIP_LAT) and clearly nearer to than the current
+# one (SKIP_GAIN), with a clear line to it, is where the dog is now.
+SKIP_OFF = 1.0                  # metres off the current segment before looking
+SKIP_ARC = 3.0                  # metres of route ahead looked at
+SKIP_LAT = 2.0                  # metres the dog may be off that later segment
+SKIP_GAIN = 0.5                 # metres nearer to it than to the current segment
+
+
+def skip_passed(i, xy, waypoints, clear=None):
+    """`i`, or the waypoint ending the later segment the dog is beside (see
+    SKIP_ARC). `clear(a, b)` says whether the straight line between two points
+    is open floor; a later segment behind a wall is not where the dog is."""
+    if i <= 0 or i >= len(waypoints) - 1:
+        return i
+    _, now = seg_point(xy, waypoints[i - 1], waypoints[i])
+    if now < SKIP_OFF:
+        return i
+    best, arc = None, 0.0
+    for k in range(i + 1, len(waypoints)):
+        if k - 1 > i:                    # route from waypoints[i] to this segment's start
+            arc += math.dist(waypoints[k - 2], waypoints[k - 1])
+        if arc > SKIP_ARC:
+            break
+        q, d = seg_point(xy, waypoints[k - 1], waypoints[k])
+        if d <= SKIP_LAT and d < now - SKIP_GAIN and (best is None or d < best[1]):
+            best = (k, d, q)
+    if best is None or (clear is not None and not clear(xy, best[2])):
+        return i
+    return best[0]
+
+
 def path_target(path, xy, d=FOLLOW_D):
     """The point `d` metres along `path` to steer at -- pure pursuit's lookahead point.
 

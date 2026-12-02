@@ -50,7 +50,7 @@ from cyberdog.planning.checkpoint_projector import (load_camera_config,
                                                     pick_destination, project_route,
                                                     project_to_pixel,
                                                     vamos_prompt)
-from cyberdog.sim.control import (GOAL_R, K_W, TURN_ONLY, advance, path_target,
+from cyberdog.sim.control import (GOAL_R, K_W, TURN_ONLY, advance, path_target, skip_passed,
                                   wrap)
 from cyberdog.sim.handle import HandleScript, SafetyMux
 from cyberdog.sim.overlay import (ChaseCam, draw_marker, draw_path,
@@ -3572,6 +3572,12 @@ class Run:
             live = self.clearance(floor)
             if getattr(self.robot, "map_fix", None) is not None:
                 self.robot.map_fix.use(live)     # the board's pose onto this floor's map
+            # Waypoints passed on the other side of something: see SKIP_ARC.
+            skipped = skip_passed(i, (x, y), waypoints,
+                                  clear=lambda a, b: line_clear(a, b, live.static_at, ROBOT_R))
+            if skipped != i:
+                print(f"  SKIP wp {i} -> {skipped} at ({x:.2f},{y:.2f}): passed on the other side")
+                i = skipped
             tlog = tick_log(self.robot)         # what this tick spends, on the board
             t_scan = time.perf_counter()
             scan = self.robot.get_scan()
