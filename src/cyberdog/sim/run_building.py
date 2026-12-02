@@ -1162,6 +1162,30 @@ DOOR_MAP_D = 4.0          # metres from a doorway on the route inside which the
                           # that point, left a sharp turn at the door, and the
                           # turn-easing for the person on the handle made it
                           # overshoot: chemistry lab, +14 s over map-only.
+# A door beside the lane (the electrical engineering lab's, floor 2: the lane
+# 0.6 m off the wall the door is in) has no room for a rounded turn into it,
+# and steering at a point on its axis ahead cut the corner: the dog turned in
+# from 1 m east of the axis and put its nose on the east jamb -- 0/3 clean in
+# HIL round I, and twin-board seed 3 held 30 s by the board's guard (12-02).
+# Walking along that wall (heading within DOOR_BESIDE of it), the dog keeps
+# going to the axis before turning: within DOOR_AXIS_TOL, then square in.
+DOOR_BESIDE = math.radians(55)   # heading this far or more off the door's axis
+DOOR_AXIS_TOL = 0.10      # metres off the axis that counts as on it
+DOOR_PIVOT_BACK = 0.10    # metres before the doorway's cells it turns in: as near the
+                          # wall as it can stand, so the person behind swings on a
+                          # circle that clears what is behind them (the floor-2 crate
+                          # SE of the EE lab's door: 0.8 s against it turning in at
+                          # y 10.09, twin-board seed 3, 12-02)
+DOOR_ON_AXIS = 0.15       # metres off the axis within which, at a doorway, it walks
+DOOR_ERR_ON_AXIS = 0.45   # with this much heading error instead of DOOR_ERR: centred in
+                          # a 1.2-1.4 m door, 0.45 rad puts the body's corner ~0.3 m off
+                          # the centre line, clear of the jambs, and walking on turns it
+                          # the rest of the way. Turned in on the spot beside the biology
+                          # lab's door it stopped 0.32 rad short -- turning on would swing
+                          # the person behind into the corridor's obstacles -- and stood
+                          # there, front clear 8 m, until "no route" (twin-board seed 3).
+DOOR_SLOW_M = 0.5         # metres off the axis from which it walks at ALIGN_SLOW_V:
+                          # at lane pace it went 0.4-2 m past the axis (seeds 1-3)
 DOOR_NEAR = 1.0           # metres before a doorway where it lines up before walking:
 DOOR_ERR = 0.25           # rad of heading error it will walk with there, against
                           # TURN_ONLY's 0.8 anywhere else. Walking while turning
@@ -2483,16 +2507,33 @@ class Run:
         return (exit_[0] + ux * FUNNEL_PAST, exit_[1] + uy * FUNNEL_PAST)
 
     @staticmethod
-    def funnel(gates, xy, target, off_route=True):
+    def door_beside(door, heading):
+        """The dog's metres off the axis of `door` (door_ahead's answer) while
+        it walks along the wall that door is in and is not yet on its axis
+        (see DOOR_BESIDE); else None."""
+        if door is None or heading is None:
+            return None
+        _, _, (ux, uy), s, _, lateral = door
+        if (abs(lateral) > DOOR_AXIS_TOL and s < 0.0
+                and abs(math.cos(heading) * ux + math.sin(heading) * uy) < math.cos(DOOR_BESIDE)):
+            return lateral
+        return None
+
+    @staticmethod
+    def funnel(gates, xy, target, off_route=True, heading=None):
         """(`target`, or a point on the axis of the doorway just ahead; whether
         the dog is within DOOR_NEAR of that doorway). See FUNNEL_D. Lines up
-        before the frame only `off_route` (see FUNNEL_OFF)."""
+        before the frame only `off_route` (see FUNNEL_OFF) -- or, given the
+        dog's `heading`, when it is walking along the wall the door is in
+        (see DOOR_BESIDE)."""
         door = Run.door_ahead(gates, xy)
         if door is None:
             return target, False
         entry, _, (ux, uy), s, depth, lateral = door
         ahead = min(s + FUNNEL_LEAD, depth + FUNNEL_PAST)
-        if off_route and abs(lateral) > (ahead - s) * math.tan(FUNNEL_ANGLE):
+        if Run.door_beside(door, heading) is not None:
+            ahead = -DOOR_PIVOT_BACK                     # on along the wall to the axis first
+        elif off_route and abs(lateral) > (ahead - s) * math.tan(FUNNEL_ANGLE):
             ahead = min(ahead, -FUNNEL_PRE)              # line up before the frame
         return (entry[0] + ux * ahead, entry[1] + uy * ahead), -DOOR_NEAR < s < 0.0
 
@@ -3900,7 +3941,8 @@ class Run:
             at_door = False
             if not offset:
                 (tx, ty), at_door = self.funnel(gates, (x, y), (tx, ty),
-                                                off_route=route_offset((x, y), waypoints, i) > FUNNEL_OFF)
+                                                off_route=route_offset((x, y), waypoints, i) > FUNNEL_OFF,
+                                                heading=yaw)
             if asked and self.shadow:
                 self.log_shadow(floor, n, (x, y, yaw), (tx, ty), proposed, safety)
             if self.aff_log is not None and n % AFF_EVERY == 0:
@@ -4130,7 +4172,14 @@ class Run:
             elif narrow_go:
                 # through it, lined up; slowly while not yet (ALIGN_GATE)
                 speed = min(speed, ALIGN_SLOW_V if narrow_slow else PASS_V)
-            turn_only = DOOR_ERR if at_door else TURN_ONLY
+            door_now = self.door_ahead(gates, (x, y))
+            beside = None if offset else self.door_beside(door_now, yaw)
+            if beside is not None and abs(beside) < DOOR_SLOW_M:
+                speed = min(speed, ALIGN_SLOW_V)         # nearly at the axis: see DOOR_SLOW_M
+            turn_only = TURN_ONLY
+            if at_door:
+                on_axis = door_now is not None and abs(door_now[5]) <= DOOR_ON_AXIS
+                turn_only = DOOR_ERR_ON_AXIS if on_axis else DOOR_ERR
             cmd = (0.0 if abs(err) > turn_only else speed * math.cos(err), 0.0, K_W * err)
             if cmd[0] > 0.0 and self.nose_closing(live, (x, y, yaw), cmd):
                 cmd = (0.0, 0.0, cmd[2])
