@@ -204,7 +204,15 @@ BLOCKED_S = 8.0           # seconds stopped with no way past before giving up
 # the other it stood 280 s without a word (twin, floor guard, seed 1, 11-16).
 # A person waiting on the handle cannot see that; after BLOCKED_S of it the
 # dog says so and stops, as when no way past was found at all.
-PROGRESS_M = 0.20         # m the dog must move in BLOCKED_S while going round something
+PROGRESS_M = 0.20         # m the dog must move in BLOCKED_S while going round something...
+PROGRESS_TURN = 0.35      # ...or rad it must turn: a pivot on the spot to face its way on is going
+                          # somewhere too. Held 3 s by spare_handler and then turned 22 deg, room 201
+                          # and the cafeteria were called stuck at 8 s, before they could walk
+                          # (HIL 12-01: "still 8.5 s", then 20 s of asking, then "blocked"). And
+                          # room 101 [twin-board seed 1, 12-02]: nose on the north wall after
+                          # stepping round people at the start, the board's turn opened the front
+                          # (0.4 -> 5 m) only after the 8 s, and asking stood it still from then
+                          # on -- the turn on held back by the person behind -- until "no route".
 EXCUSE = "Excuse me, may we pass?"
 EXCUSE_S = 6.0            # s between asking a person in the way to let us by
 # Blocked is blocked, whatever is there: a crate and somebody standing still
@@ -805,6 +813,13 @@ def narrow_axis(info, xy, detected_at):
     lat = (xy[0] - cx) * nx + (xy[1] - cy) * ny
     to_go = (cx - xy[0]) * ux + (cy - xy[1]) * uy
     return (cx, cy), (ux, uy), lat, to_go - entrance
+
+
+def moved_on(progress, x, y, yaw):
+    """Has the dog moved PROGRESS_M, or turned PROGRESS_TURN, since `progress`
+    (x, y, tick, yaw)?"""
+    return (math.hypot(x - progress[0], y - progress[1]) > PROGRESS_M
+            or abs(wrap(yaw - progress[3])) > PROGRESS_TURN)
 
 
 def narrow_aim(info, xy, detected_at):
@@ -3578,14 +3593,14 @@ class Run:
         self.reroute = None                  # see find_another_way
         self.guard_reset()                   # see person_guard
         blind_n = 0                          # ticks blind ahead: see BLIND_FRAC
-        progress = None           # (x, y, tick) the last time the dog had moved PROGRESS_M
+        progress = None           # (x, y, tick, yaw) the last time the dog had moved PROGRESS_M or turned PROGRESS_TURN
         lean = 0.0                # the side of a detour once it is committed
         held, against = None, 0   # its last aim, and ticks the other side was offered
 
         for n in range(MAX_TICKS):
             x, y, yaw = self.robot.get_pose()
-            if progress is None or math.hypot(x - progress[0], y - progress[1]) > PROGRESS_M:
-                progress = (x, y, n)
+            if progress is None or moved_on(progress, x, y, yaw):
+                progress = (x, y, n, yaw)
 
             # Before anything else: is this a place the dog must not be? The
             # planner routes around the stairwells, so reaching one means a
@@ -4041,7 +4056,7 @@ class Run:
                          f"{'left' if offset > 0 else 'right'}.")
             if (self.waiting_for is not None or self.narrow_waited > 0 or not hunting
                     or self.plan is not None or blind):
-                progress = (x, y, n)         # waiting for somebody is not getting nowhere
+                progress = (x, y, n, yaw)    # waiting for somebody is not getting nowhere
             elif n - progress[2] > BLOCKED_S * FPS:
                 if self.ask_in_way(n - progress[2] - BLOCKED_S * FPS, n):
                     speed, err = 0.0, 0.0
