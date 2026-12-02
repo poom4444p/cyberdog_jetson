@@ -67,8 +67,22 @@ def test_nobody_stands_in_front_of_the_dog():
     # Aware: they step aside on the first tick.
     w = Walker((20.0, ped.LANE_Y[0]), (20.0, ped.LANE_Y[1]), 1.2, 0.0, "crossing", phase=0.75)
     dog = (20.5, w.y, WEST)
+    x0, y0 = w.x, w.y
     w.step(DT, dog, aware=True)
-    assert w.held == 0.0 and w.a == (w.x, w.y) and w.b != (20.0, ped.LANE_Y[1])
+    assert w.held == 0.0 and w.b != (20.0, ped.LANE_Y[1])
+    assert (w.x, w.y) != (x0, y0)                # stepping aside, not standing
+
+
+def test_crosser_caught_in_front_keeps_stepping_away():
+    # Room 201 seed 3 (twin-board, 12-02): a crosser 0.6 m ahead of a dog by
+    # the north wall re-planned its sidestep every tick and never took it --
+    # stood at (14.47, 9.52) for 70 s, the dog asking it to pass.
+    w = Walker((14.47, 9.52), (13.54, 9.30), 1.2, 0.0, "crossing")
+    dog = (15.05, 10.20, -3.13)
+    start = math.dist((w.x, w.y), dog[:2])
+    for _ in range(int(2.0 / DT)):
+        w.step(DT, dog, aware=True)
+    assert math.dist((w.x, w.y), dog[:2]) > start + 0.5
 
 
 def test_head_on_walker_moves_over_before_passing():

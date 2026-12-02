@@ -325,8 +325,13 @@ class Walker:
 
         if self.kind == "crossing":
             if in_path and along < NOTICE:
-                # Caught in front of it: out of the way now, not in 2 s.
+                # Caught in front of it: out of the way now, not in 2 s -- and
+                # moving: the sidestep starts at t = 0, and re-planned every
+                # tick without a step taken, a walker ahead of a dog by a
+                # wall stood at (14.47, 9.52) for 70 s (room 201, floor 2,
+                # twin-board seed 3, 12-02) while the dog asked it to pass.
                 self._step_round(-rx, -ry)
+                self._advance(self.speed * CROSS_HURRY * dt)
                 return
             if not in_path:
                 # Would stepping on take them into its path before it has gone?
