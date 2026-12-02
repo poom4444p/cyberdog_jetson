@@ -85,7 +85,8 @@ CLAIM_R = 0.40          # metres round where a walker is predicted to be: their
 class Track:
     """One clustered thing, over time."""
 
-    __slots__ = ("x", "y", "vx", "vy", "r", "age", "missed", "past", "dt", "walked")
+    __slots__ = ("x", "y", "vx", "vy", "r", "age", "missed", "past", "dt", "walked",
+                 "origin", "far", "still")
 
     def __init__(self, x, y, r, dt):
         self.x, self.y, self.r, self.dt = x, y, r, dt
@@ -94,10 +95,22 @@ class Track:
         self.missed = 0
         self.past = deque([(x, y)], maxlen=WINDOW)
         self.walked = False         # ever moving: a person, whatever they do next
+        # Where it was first seen, and the farthest it has been observed from
+        # there. A centroid sliding along a half-seen face as the dog walks
+        # past is "moving" at the dog's pace, but it never gets far from where
+        # it started: the floor-1 trolley, 0.4 m (HIL E/F restroom, 12-02).
+        self.origin = (x, y)
+        self.far = 0.0
+        # Ticks since it was last moving. A walked track can be left holding
+        # the returns of something that never moves, where its person was
+        # (CLAIM_R): one sat 25 s on the floor-3 obstacle at (41.8, 9.0) with
+        # nobody within 1.25 m (HIL H chemistry r1, 140502).
+        self.still = 0
 
     def observe(self, x, y, r):
         """Where it is now, and therefore how fast it has been going."""
         self.x, self.y, self.r = x, y, r
+        self.far = max(self.far, math.hypot(x - self.origin[0], y - self.origin[1]))
         self.past.append((x, y))
         self.age += 1
         self.missed = 0
@@ -110,6 +123,7 @@ class Track:
             (ox, oy), (x, y) = self.past[0], self.past[-1]
             span = (len(self.past) - 1) * self.dt
             self.vx, self.vy = (x - ox) / span, (y - oy) / span
+        self.still = 0 if self.moving else self.still + 1
 
     @property
     def speed(self):
