@@ -209,11 +209,67 @@ def test_walking_past_somebody_truly_0_63_m_away_goes_out():
 
 def test_a_walked_track_left_still_on_something_is_let_go():
     # HIL H 140502: a walked track sat 25 s on the floor-3 obstacle with
-    # nobody within 1.25 m, and stopped the board's own turn.
-    run, _ = stub()
+    # nobody within 1.25 m, and stopped the board's own turn. Not held for
+    # yet (see GUARD_STICKY_R): fresh guards each time.
     ticks = int(rb.GUARD_STILL_S / 0.05) - 1                         # just inside
+    run, _ = stub()
     assert run.person_guard((0.0, 0.0, -0.4), (0.0, 0.0, 0.0), [person(0.56, 0.15, still=ticks)]) == (0.0, 0.0, 0.0)
+    run, _ = stub()
     assert run.person_guard((0.0, 0.0, -0.4), (0.0, 0.0, 0.0), [person(0.56, 0.15, still=ticks + 2)]) == (0.0, 0.0, -0.4)
+
+
+def test_a_still_track_never_held_for_is_not_a_person():
+    run, _ = stub()
+    ticks = int(rb.GUARD_STILL_S / 0.05) + 2
+    assert run.person_guard((0.0, 0.0, -0.4), (0.0, 0.0, 0.0), [person(0.56, 0.15, still=ticks)]) == (0.0, 0.0, -0.4)
+    assert run.guard_since is None
+
+
+def test_a_person_held_for_stays_one_past_guard_still_s():
+    # HIL O biology r1 132735: person 8 stood beside the floor-3 cartons, the
+    # guard held 14 s, the track aged out of GUARD_STILL_S and the same command
+    # walked the dog past at 0.52 m.
+    run, _ = stub()
+    cmd, pose = (0.20, 0.0, 0.15), (42.53, 10.00, math.radians(157))
+    ticks = int(rb.GUARD_STILL_S / 0.05)
+    assert run.person_guard(cmd, pose, [person(41.86, 9.72, still=ticks - 1)])[:2] == (0.0, 0.0)
+    for k in range(1, 20):
+        run.robot.t = 0.5 * k
+        out = run.person_guard(cmd, pose, [person(41.86 + 0.01 * (k % 2), 9.72, still=ticks + 10 * k)])
+        assert out[:2] == (0.0, 0.0)                                 # never the walk past
+    assert run.guard_since == 0.0
+
+
+def test_a_held_person_past_guard_still_s_does_not_stop_a_turn_on_the_spot():
+    # HIL P chemistry r3 141520: a track kept on the floor-3 cartons stopped
+    # the board's turn on the spot 25 s with nobody within 0.86 m.
+    run, _ = stub()
+    pose = (42.44, 8.96, math.radians(-80))
+    ticks = int(rb.GUARD_STILL_S / 0.05)
+    assert run.person_guard((0.0, 0.0, 0.40), pose, [person(41.81, 9.12, still=ticks - 1)]) == (0.0, 0.0, 0.0)
+    run.robot.t = 0.5
+    assert run.person_guard((0.0, 0.0, 0.40), pose, [person(41.81, 9.12, still=ticks + 10)]) == (0.0, 0.0, 0.40)
+
+
+def test_a_held_person_past_guard_still_s_at_touching_distance_no_turn():
+    run, _ = stub()
+    ticks = int(rb.GUARD_STILL_S / 0.05)
+    p = (0.35 + R + 0.05, 0.10)                                      # 0.05 m off the nose
+    run.person_guard((0.3, 0.0, 0.0), (0.0, 0.0, 0.0), [person(*p, still=ticks - 1)])
+    assert run.guard_since == 0.0
+    run.robot.t = 0.5
+    assert run.person_guard((0.0, 0.0, 0.8), (0.0, 0.0, 0.0), [person(*p, still=ticks + 10)]) == (0.0, 0.0, 0.0)
+
+
+def test_a_held_still_track_elsewhere_is_not_kept():
+    run, _ = stub()
+    ticks = int(rb.GUARD_STILL_S / 0.05)
+    run.person_guard((0.0, 0.0, -0.4), (0.0, 0.0, 0.0), [person(0.56, 0.15, still=ticks - 1)])
+    assert run.guard_since == 0.0
+    run.robot.t = 0.1
+    # The held track is gone; a still one 0.5 m from where it was is not it.
+    assert run.person_guard((0.0, 0.0, -0.4), (0.0, 0.0, 0.0),
+                            [person(0.56, -0.35, still=ticks + 5)]) == (0.0, 0.0, -0.4)
 
 
 def test_track_still_counts_ticks_since_it_last_moved():
