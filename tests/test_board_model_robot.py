@@ -71,3 +71,12 @@ class TestBoardModelRobot:
         x1, _, _ = drive(robot(), (0.5, 0.0, 0.0), 2.0)
         x83, _, _ = drive(robot(clock=bm.HIL_CLOCK), (0.5, 0.0, 0.0), 2.0)
         assert abs((x83 - 15.0) / (x1 - 15.0) - bm.HIL_CLOCK) < 0.01
+
+
+def test_the_policy_does_not_step_sideways_inside_its_deadzone():
+    # sim2sim_mujoco 12-03: 0.12 / 0.20 / 0.25 m/s from standing -> 0.00; 0.30 -> 0.28.
+    assert bm.side_deadzone(0.0, 0.20) == 0.0
+    assert bm.side_deadzone(0.0, -0.02) == 0.0          # the EE door: 0.20 after the guard
+    assert bm.side_deadzone(0.0, 0.30) == 0.30
+    assert bm.side_deadzone(0.0, -0.35) == -0.35
+    assert bm.side_deadzone(0.4, 0.10) == 0.10          # walking: the gait is already stepping

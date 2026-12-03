@@ -16,6 +16,7 @@ def stub(pinned=True):
     run.handler_room = lambda live, x, y, yaw, walls_only=False: 0.10 if pinned else 0.6
     run.swing = lambda live, pose, cmd, people=(), dt=0.1, need=rb.ROBOT_R, ahead=0.0: (
         run.room, True, run.room, 0.5)
+    run.side_v = rb.Run.side_v.__get__(run)
     run.spare_handler = rb.Run.spare_handler.__get__(run)
     return run
 
@@ -79,7 +80,7 @@ class Corridor:
 
 def real(end=True):
     run = types.SimpleNamespace(robot=types.SimpleNamespace(CONTROL_DT=DT), turn_held=0, side_held=0.0, obs={"eased": 0})
-    for name in ("handler_room", "swing", "spare_handler"):
+    for name in ("handler_room", "swing", "side_v", "spare_handler"):
         setattr(run, name, getattr(rb.Run, name).__get__(run))
     return run, Corridor(end)
 
@@ -115,6 +116,7 @@ def sidestep_only(cmd):
             return 0.0, True, 0.6, 0.5                  # as commanded: into it
         return 0.6, False, 0.6, 0.1                     # walking on: nose in the jamb
     run.swing = swing
+    run.side_v = rb.Run.side_v.__get__(run)
     run.spare_handler = rb.Run.spare_handler.__get__(run)
     return run
 
@@ -147,3 +149,29 @@ def test_the_held_side_is_let_go_once_the_command_is_fine():
     step(run, -0.25)
     run.swing = lambda live, pose, c, people=(), dt=0.1, need=rb.ROBOT_R, ahead=0.0: (0.6, True, 0.6, 0.5)
     assert step(run, 0.01) == (0.8, 0.0, 0.01) and run.side_held == 0.0
+
+
+class Board:
+    """A guarded robot (go2_board): the board's room either side."""
+    GUARDED = True
+    CONTROL_DT = DT
+
+    def __init__(self, left, right):
+        self.free = {"front": 0.1, "back": math.inf, "left": left, "right": right}
+
+    def board_clearance(self):
+        return self.free
+
+
+def test_on_the_board_the_sidestep_goes_at_a_speed_that_steps():
+    run = sidestep_only((0.8, 0.0, -0.25))
+    run.robot = Board(left=1.0, right=0.9)
+    assert step(run, -0.25)[1] == -rb.side_step_v(0.9)
+
+
+def test_on_the_board_no_sidestep_where_the_guard_leaves_too_little():
+    # HIL 12-03 091735, the EE lab door: 0.38 m to the jamb on the right. The
+    # sidestep went out every tick for 285 s and the dog never moved.
+    run = sidestep_only((0.8, 0.0, -0.25))
+    run.robot = Board(left=1.0, right=0.38)
+    assert step(run, -0.25)[1] == 0.0
