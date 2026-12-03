@@ -1708,6 +1708,7 @@ class Run:
         self.board_swept, self.board_yaw = 0.0, None   # rad turned since the turn began, last yaw
         self.board_leg = 0.0      # rad turned since the turn last changed direction
         self.board_plan_to = None # the heading the plan wanted when the turn took its way
+        self.board_tick = None    # respect_board's last tick while turning (person-guard pause)
         self.guard_reset()
         self.vlm_worker = None    # the call still running, dropped answer or not
         self.vlm_pool = None
@@ -2374,7 +2375,10 @@ class Run:
             and round the other way when the plan asks it for
             BOARD_PLAN_TICKS towards a heading it did not want before;
             BOARD_SWEEP_RAD one way and still closed: back through the start
-            to as far the other side;
+            to as far the other side -- neither while the side it is turning
+            towards reads open and the other side does not (the front opens
+            as the nose comes round); turned is counted net, so yaw jitter
+            is not a sweep, and time held by the person guard is not counted;
           - the sweep done (or BOARD_GIVE_UP_S, turning or not) without the
             front opening: stop and ask the person for help, as the brain
             does when its own plan has no way past.
@@ -2414,7 +2418,7 @@ class Run:
 
         def turn(sign, prefix=""):
             self.board_turning, self.board_flipped, self.board_since = sign, False, now
-            self.board_against = 0
+            self.board_against, self.board_tick = 0, None
             self.board_swept, self.board_leg, self.board_yaw = 0.0, 0.0, yaw
             self.board_plan_to = yaw + w / K_W
             self.say(prefix + "Turning " + ("left" if sign > 0 else "right") + " to find the way.")
@@ -2449,12 +2453,26 @@ class Run:
                 self.board_turning = None                    # open again: the plan takes over
                 return (vx, vy, w)
             want = planned()
-            step = abs(wrap(yaw - self.board_yaw))
+            # Turned the way it is turning, net: the map fix shakes the yaw by a
+            # degree or two a tick, and counted as abs() that read 271 deg of
+            # sweep for ~190 deg turned (chemistry r2, J4012, 2026-12-03).
+            step = wrap(yaw - self.board_yaw) * self.board_turning
             self.board_swept += step
             self.board_leg += step
             self.board_yaw = yaw
+            # Held by the person guard (last tick): not time spent turning.
+            last = self.board_tick
+            if last is not None and getattr(self, "guard_cut", None) == last:
+                self.board_since += now - last
+            self.board_tick = now
             heading = yaw + w / K_W                          # where the plan wants to face
-            if (want is not None and want != self.board_turning
+            # The side it is turning towards reads open and the other does not:
+            # the front opens as the nose comes round, so keep on. At the
+            # floor-3 cartons the open way (back east, L 3-5 m) was abandoned
+            # for the plan's west, into the cartons (chemistry r1/r2, round M).
+            opening = (room(self.board_turning) >= BOARD_CLEAR_M
+                       and room(-self.board_turning) < BOARD_CLEAR_M)
+            if (want is not None and want != self.board_turning and not opening
                     and abs(wrap(heading - self.board_plan_to)) > BOARD_PLAN_MOVED):
                 # The plan wants round the other way, and somewhere new: after
                 # BOARD_PLAN_TICKS of it in a row (not one tick of a plan
@@ -2470,8 +2488,9 @@ class Run:
             else:
                 self.board_against = 0
             took = now - self.board_since
-            if not self.board_flipped and (self.board_leg > BOARD_SWEEP_RAD
-                                           or (took > BOARD_GIVE_UP_S / 2 and want is None)):
+            if not self.board_flipped and not opening and (
+                    self.board_leg > BOARD_SWEEP_RAD
+                    or (took > BOARD_GIVE_UP_S / 2 and want is None)):
                 # A quarter turn one way, still closed: sweep back through the
                 # start to as far the other side. In the gap between the trolley
                 # and the wall, turning towards the wall never opened, and the

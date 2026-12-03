@@ -23,7 +23,7 @@ def stub(free):
     said = []
     run = types.SimpleNamespace(robot=robot, board_turning=None, board_since=0.0, board_push=None, board_flipped=False,
                                 board_side=None, board_against=0, board_gave_up=False, gave_up=None, obs={},
-                                board_swept=0.0, board_yaw=None, board_leg=0.0, board_plan_to=None,
+                                board_swept=0.0, board_yaw=None, board_leg=0.0, board_plan_to=None, board_tick=None,
                                 say=said.append)
     run.respect_board = rb.Run.respect_board.__get__(run)
     return run, said
@@ -285,3 +285,51 @@ def test_the_ee_door_jamb_gets_no_sidestep():
     run, said = stub(open_(front=0.1, left=0.5, right=0.38))
     out = run.respect_board((0.4, 0.0, 0.0), (33.1, 10.48, 2.95))
     assert out[1] == 0.0 and out[2] != 0.0 and run.board_side is None
+
+
+def test_yaw_jitter_is_not_counted_as_turning():
+    # The map fix shakes the yaw a degree or two a tick: counted as abs(), a dog
+    # standing still read a quarter turn in ~5 s and flipped (chemistry r2).
+    run, said = stub(open_(front=0.1, left=0.3, right=0.2))
+    run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))
+    for k in range(1, 200):                                # 10 s: before the half-time flip
+        run.robot.t = 0.05 * k
+        run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.03 * (-1) ** k))
+    assert abs(run.board_swept) < 0.1 and not run.board_flipped
+
+
+def test_the_floor3_carton_pocket_keeps_turning_towards_the_open_side():
+    # Chemistry r1/r2 (HIL round M, (42.5, 8.9) floor 3): cartons ahead, wall
+    # on the right, the corridor back east open on the left (L 3-5 m). The
+    # plan wants west, into the cartons. Turning left must not be undone by
+    # the plan or by the quarter-turn flip while the left reads open and the
+    # right does not; the front opens further round.
+    run, said = stub(open_(front=0.40, left=0.62, right=0.45))
+    yaw = -2.39
+    assert run.respect_board((0.2, 0.0, 0.4), (42.5, 8.9, yaw))[2] == rb.BOARD_TURN_W
+    run.robot.free = open_(front=0.45, left=5.0, right=0.4)
+    out = (0.0, 0.0, rb.BOARD_TURN_W)
+    for k in range(1, 600):
+        run.robot.t = 0.05 * k
+        yaw += 0.05 * 0.44 * out[2]
+        if yaw > -0.6:
+            run.robot.free = open_(front=2.0, left=1.0, right=0.5)     # the way east opens
+        out = run.respect_board((0.2, 0.0, -1.0), (42.5, 8.9, yaw))     # plan: right, west
+        if run.board_turning is None or run.board_gave_up:
+            break
+    assert run.board_turning is None and not run.board_gave_up
+    assert not any("other way" in s or "the way on" in s for s in said)
+
+
+def test_held_by_the_person_guard_does_not_use_up_the_board_s_time():
+    # Chemistry r1: the person guard held the dog 8 s inside the board's turn,
+    # and that 8 s counted towards BOARD_GIVE_UP_S.
+    run, said = stub(open_(front=0.1, left=0.3, right=0.2))
+    run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))
+    t = 0.0
+    while t < rb.BOARD_GIVE_UP_S + 5:
+        t += 0.05
+        run.robot.t = t
+        run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))
+        run.guard_cut = t                                   # the person guard cut this tick
+    assert not run.board_gave_up
