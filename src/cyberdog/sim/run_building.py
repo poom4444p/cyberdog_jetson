@@ -247,6 +247,56 @@ BACK_CLEAR = 0.60         # m behind the dog that must hold no return at all to 
 # turning on the spot does not close on anybody. Things standing still are
 # gone round like any other (see ASK_S), at the detours' own margins.
 KEEP_OFF = 0.70
+# Run.person_guard: the very last word of the brain, after the board and
+# before the handle. KEEP_OFF judged walkers only, translation only, centre to
+# centre, and three paths walked or turned the dog into somebody standing
+# still: a narrow pass beside them at PASS_V, a creep past them with no way
+# found, and the board guard's pivot with them at the nose (HIL 12-02, person
+# 8 at the floor-3 lift exit, 0.54-0.55 m, A 100748, C 113827, D 131402).
+# So whatever produced the command: with a person's edge within GUARD_X of
+# the body, no command that brings any part of the body closer -- forward,
+# sideways or turning -- goes out. Stand, ask, and after GUARD_GIVE_UP_S find
+# another way. GUARD_X mirrors go2_world's crowd guard (MIN_GAP 0.30 m,
+# surface to surface: they keep it by their steps, the dog by its own).
+GUARD_X = 0.30            # m, a person's edge to the dog's body box
+GUARD_WALKED_M = 1.5      # m a track must have been seen from where it was first
+                          # seen to be a person here (Track.far): a crate's centroid
+                          # slides 0.55-0.90 m along its face (tracking MAX_RADIUS)
+# ...and was moving within GUARD_STILL_S. The three contacts came 0.3-8 s
+# into the dog manoeuvring beside somebody stood still (HIL 12-02 A, C, D); a
+# walked track left on the floor-3 obstacle at (41.8, 9.0) stopped the board's
+# own turn for 25 s with nobody within 1.25 m (HIL H chemistry r1, 140502).
+GUARD_STILL_S = 20.0      # s
+GUARD_FRONT = 0.35        # m, the body box from the trunk centre: nose...
+GUARD_BACK = 0.35         # ...tail (go2_world crowd DOG_R)...
+GUARD_HALF_W = 0.15       # ...and either side (NOSE_HALF_W, the legs)
+# A track is the centroid of the returns off the near half of a person
+# (go2_world RADIUS 0.22 m), which sits 2R/pi = 0.14 m in front of their
+# centre: so from it to their surface is 0.08 m. Taking the whole 0.22 m held
+# the dog at a "gap" of 0.06 m from somebody 0.63 m away centre to centre
+# (HIL G room 201, 135036: tracked 0.44 m, true 0.63 m).
+GUARD_PERSON_R = 0.08     # m, a track's centroid to the person's near surface
+GUARD_T = 0.5             # s ahead the command is followed...
+GUARD_STEPS = 5           # ...in this many steps
+GUARD_EPS = 0.005         # m of closing that is noise, not closing
+# Nearer than GUARD_TIGHT the command is not the whole story: the gait drifts
+# the trunk on a pivot, and turning on the spot with person 8 at the nose
+# crept it 0.1 m into them over 8 s (HIL D 131402). So there: no turning, and
+# only a step that takes the body away from them.
+GUARD_TIGHT = 0.10        # m, a person's edge to the body box
+GUARD_SAY_S = 2.0         # s held before saying so, then EXCUSE every EXCUSE_S
+# Stood and asked as long as for anything else in the way (BLOCKED_S +
+# ASK_S, as the blind stop): giving up after 8 s closed the corridor on the
+# map for somebody about to walk on, and the trip ended "no route" (HIL G
+# room 201, 135036).
+GUARD_GIVE_UP_S = BLOCKED_S + ASK_S   # s held before finding another way
+GUARD_RELEASE_S = 1.0     # s without a cut that ends a hold
+GUARD_MEMORY_S = 2.0      # s a person stays "there" for the board's returns
+GUARD_LOG_S = 1.0         # s between log lines while holding
+# The board measures free distance from its own body box, wider than the
+# guard's (go2_board lidar.py BODY_HALF_W 0.20) and over |y| < 0.30 ahead.
+BOARD_BODY_HALF_W = 0.20
+BOARD_SIDE_SPAN = 0.30
 # Run.respect_board: a robot with its own LiDAR guard (go2_board). Free
 # distance ahead, as the board measures it, under which pushing on is pointless
 # (the guard stops at 0.30 m and crawls below 1 m), the free distance that ends
@@ -410,6 +460,99 @@ def closing_on(tracks, pose, cmd):
         if 1e-6 < d < KEEP_OFF and (vx * (t.x - x) + vy * (t.y - y)) / d > 0.0:
             return True
     return False
+
+
+def body_gap(px, py, pose, r=0.0):
+    """Metres from a disc of radius `r` at (px, py) to the dog's body box at
+    `pose` (GUARD_FRONT, GUARD_BACK, GUARD_HALF_W); negative inside it."""
+    x, y, yaw = pose
+    c, s = math.cos(yaw), math.sin(yaw)
+    dx, dy = px - x, py - y
+    lx, ly = dx * c + dy * s, -dx * s + dy * c
+    ex = lx - GUARD_FRONT if lx > 0.0 else -lx - GUARD_BACK
+    ey = abs(ly) - GUARD_HALF_W
+    d = max(ex, ey) if ex <= 0.0 and ey <= 0.0 else math.hypot(max(ex, 0.0), max(ey, 0.0))
+    return d - r
+
+
+def poses_ahead(pose, cmd, t=GUARD_T, steps=GUARD_STEPS):
+    """Where body-frame `cmd` (vx, vy, w) takes the dog over `t` seconds."""
+    x, y, yaw = pose
+    vx, vy, w = cmd
+    dt = t / steps
+    out = []
+    for _ in range(steps):
+        c, s = math.cos(yaw), math.sin(yaw)
+        x, y, yaw = x + (vx * c - vy * s) * dt, y + (vx * s + vy * c) * dt, yaw + w * dt
+        out.append((x, y, yaw))
+    return out
+
+
+def brings_closer(things, pose, cmd):
+    """The nearest of `things` ((x, y, r) discs) that `cmd` would bring any
+    part of the body closer to, inside GUARD_X, as (gap now, thing); None.
+    Where they are now, not where they are going: their steps are theirs."""
+    if not any(cmd):
+        return None
+    ahead = poses_ahead(pose, cmd)
+    worst = None
+    for th in things:
+        g0 = body_gap(th[0], th[1], pose, th[2])
+        for p in ahead:
+            g = body_gap(th[0], th[1], p, th[2])
+            if g < GUARD_X and g < g0 - GUARD_EPS:
+                if worst is None or g0 < worst[0]:
+                    worst = (g0, th)
+                break
+    return worst
+
+
+def guard_cmd(things, pose, cmd):
+    """(the command, or the most of it that brings nobody closer, and what it
+    was cut for or None). Turning alone first, then walking alone, then
+    standing: standing never brings the body closer to anybody."""
+    if not any(cmd):
+        return cmd, None
+    hit = brings_closer(things, pose, cmd)
+    gaps = [(body_gap(th[0], th[1], pose, th[2]), th) for th in things]
+    tight = [(g, th) for g, th in gaps if g < GUARD_TIGHT]
+    if tight:
+        # Touching distance: no turning at all, and a step only if it takes
+        # the body away from them (see GUARD_TIGHT).
+        walk = (cmd[0], cmd[1], 0.0)
+        end = poses_ahead(pose, walk)[-1]
+        away = any(walk) and brings_closer(things, pose, walk) is None and all(
+            body_gap(th[0], th[1], end, th[2]) > g + GUARD_EPS for g, th in tight)
+        if away and walk == tuple(cmd):
+            return cmd, None
+        return (walk if away else (0.0, 0.0, 0.0)), hit or min(tight, key=lambda q: q[0])
+    if hit is None:
+        return cmd, None
+    for alt in ((0.0, 0.0, cmd[2]), (cmd[0], cmd[1], 0.0)):
+        if any(alt) and brings_closer(things, pose, alt) is None:
+            return alt, hit
+    return (0.0, 0.0, 0.0), hit
+
+
+def board_things(free, pose, last):
+    """The board's returns on the side somebody was last seen (`last`, map
+    x, y), as (x, y, 0) surface points: a person too near for the Mid-360's
+    minimum range drops out of the tracker, not out of the board's view."""
+    x, y, yaw = pose
+    c, s = math.cos(yaw), math.sin(yaw)
+    dx, dy = last[0] - x, last[1] - y
+    lx, ly = dx * c + dy * s, -dx * s + dy * c
+    if abs(ly) < BOARD_SIDE_SPAN and lx > 0.0:
+        side, at = "front", (GUARD_FRONT + free["front"], max(-BOARD_SIDE_SPAN, min(BOARD_SIDE_SPAN, ly)))
+    elif abs(ly) < BOARD_SIDE_SPAN:
+        return []                                    # behind: the guard never backs anyway
+    else:
+        side = "left" if ly > 0.0 else "right"
+        sign = 1.0 if ly > 0.0 else -1.0
+        at = (max(-GUARD_BACK, min(GUARD_FRONT, lx)), sign * (BOARD_BODY_HALF_W + free[side]))
+    if not math.isfinite(free[side]) or free[side] > 1.0:
+        return []                                    # nothing near enough to matter
+    return [(x + at[0] * c - at[1] * s, y + at[0] * s + at[1] * c, 0.0)]
 
 
 def something_behind(points, pose):
@@ -1502,6 +1645,7 @@ class Run:
         self.board_swept, self.board_yaw = 0.0, None   # rad turned since the turn began, last yaw
         self.board_leg = 0.0      # rad turned since the turn last changed direction
         self.board_plan_to = None # the heading the plan wanted when the turn took its way
+        self.guard_reset()
         self.vlm_worker = None    # the call still running, dropped answer or not
         self.vlm_pool = None
         # On the board the worker also judges the answer (ask_and_judge): from
@@ -2389,6 +2533,85 @@ class Run:
             if (r[0] > best[0] + 0.02 or (r[0] >= best[0] - 1e-9 and r[1] > best[1] + 0.02)):
                 best, w_best = r, w
         return w_best
+
+    def guard_reset(self):
+        """person_guard's state, fresh: at the start and on every leg."""
+        self.guard_since = None   # when the current hold began
+        self.guard_cut = None     # the last time it cut a command
+        self.guard_logged = None  # the last log line while holding
+        self.guard_said = None    # the last time it asked
+        self.guard_last = None    # (t, x, y): the nearest person last seen within GUARD_X
+        self.guard_gave_up = False
+
+    def person_guard(self, cmd, pose, tracks, static_at=None):
+        """The last word on the command before the handle: see GUARD_X.
+
+        People are tracks seen GUARD_WALKED_M from where they were first
+        seen (a centroid sliding along a trolley's face as the dog walks
+        past reads as walking, at the dog's pace, but stays put: HIL F
+        restroom r1, 134426, 0.4 m) and that are not on the building's own map (`static_at` under
+        ROBOT_R, as small_thing_beside): the floor-1 trolley's centroid,
+        sliding along its face as the dog went past, read as walking once,
+        and the guard stood the dog 8 s at it with nobody within 3 m (HIL E
+        restroom r1, 133938), plus the board's return on the side one was last seen within
+        GUARD_X, for GUARD_MEMORY_S. Holding, it says so after GUARD_SAY_S,
+        asks every EXCUSE_S, and after GUARD_GIVE_UP_S sets guard_gave_up
+        for the loop to find another way. Logged when it starts, every
+        GUARD_LOG_S while it holds, and when it lets go."""
+        now, (x, y, yaw) = self.robot.now(), pose
+        things = [(t.x, t.y, GUARD_PERSON_R) for t in tracks
+                  if getattr(t, "far", 0.0) >= GUARD_WALKED_M
+                  and getattr(t, "still", 0) * getattr(t, "dt", 0.0) <= GUARD_STILL_S
+                  and MIN_RADIUS <= t.r <= MAX_RADIUS
+                  and (static_at is None or static_at(t.x, t.y) >= ROBOT_R)]
+        near = [th for th in things if body_gap(th[0], th[1], pose, th[2]) < GUARD_X]
+        if near:
+            th = min(near, key=lambda q: body_gap(q[0], q[1], pose, q[2]))
+            self.guard_last = (now, th[0], th[1])
+        elif self.guard_last is not None and now - self.guard_last[0] > GUARD_MEMORY_S:
+            self.guard_last = None
+        board = []
+        if self.guard_last is not None and getattr(self.robot, "GUARDED", False):
+            free = self.robot.board_clearance()
+            if free is not None:
+                board = board_things(free, pose, self.guard_last[1:])
+        out, hit = guard_cmd(things + board, pose, cmd)
+
+        def line(what):
+            print(f"    t={now:6.1f}s  PERSON GUARD {what}: dog ({x:.2f}, {y:.2f}, "
+                  f"{math.degrees(yaw):.0f} deg) cmd ({cmd[0]:.2f}, {cmd[1]:.2f}, {cmd[2]:.2f})"
+                  f" -> ({out[0]:.2f}, {out[1]:.2f}, {out[2]:.2f})"
+                  + ("" if hit is None else
+                     f", {'board return' if hit[1][2] == 0.0 else 'person'} at "
+                     f"({hit[1][0]:.2f}, {hit[1][1]:.2f}) gap {hit[0]:.2f} m"))
+
+        if hit is not None:
+            self.guard_cut = now
+            if self.guard_since is None:
+                self.guard_since = self.guard_logged = now
+                self.guard_said = None
+                self.ped["guarded"] = self.ped.get("guarded", 0) + 1
+                line("holds")
+            elif now - self.guard_logged >= GUARD_LOG_S:
+                self.guard_logged = now
+                line("still holds")
+        elif self.guard_since is not None and now - self.guard_cut >= GUARD_RELEASE_S:
+            print(f"    t={now:6.1f}s  PERSON GUARD lets go after "
+                  f"{self.guard_cut - self.guard_since:.1f} s")
+            self.guard_since = None
+        if self.guard_since is not None:
+            held = now - self.guard_since
+            if held >= GUARD_SAY_S:
+                if self.guard_said is None:
+                    self.say("Stopping. Someone is right beside me.")
+                    self.guard_said = now - EXCUSE_S
+                if now - self.guard_said >= EXCUSE_S:
+                    self.say(EXCUSE)
+                    self.guard_said = now
+            if held >= GUARD_GIVE_UP_S:
+                print(f"    t={now:6.1f}s  PERSON GUARD gives up after {held:.1f} s")
+                self.guard_gave_up = True
+        return out
 
     @staticmethod
     def nose_closing(live, pose, cmd, dt=0.1):
@@ -3312,6 +3535,7 @@ class Run:
         stalled = no_goal = unseen = 0
         self.excused = None                  # see ask_in_way
         self.reroute = None                  # see find_another_way
+        self.guard_reset()                   # see person_guard
         blind_n = 0                          # ticks blind ahead: see BLIND_FRAC
         progress = None           # (x, y, tick) the last time the dog had moved PROGRESS_M
         lean = 0.0                # the side of a detour once it is committed
@@ -3952,6 +4176,15 @@ class Run:
                 cmd = self.respect_board(cmd, (x, y, yaw))
                 if self.board_gave_up:
                     return False, n
+            # Whatever produced it: nothing that brings the body closer to a
+            # person within GUARD_X goes out (see person_guard).
+            cmd = self.person_guard(cmd, (x, y, yaw), tracks, live.static_at)
+            if self.guard_gave_up:
+                why = (f"a person within {GUARD_X:.2f} m of the body for "
+                       f"{GUARD_GIVE_UP_S:.0f} s, asking, at ({x:.1f}, {y:.1f})")
+                self.find_another_way(floor, live.points, (x, y, yaw), why)
+                self.gave_up = ("blocked", why)
+                return False, n
             # Last: the person on the handle overrules everything above.
             self.handle_tick()
             cmd = self.mux.apply(cmd, self.robot.MAX_V)
