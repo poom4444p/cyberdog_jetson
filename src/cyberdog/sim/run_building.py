@@ -275,6 +275,13 @@ GUARD_WALKED_M = 1.5      # m a track must have been seen from where it was firs
 # walked track left on the floor-3 obstacle at (41.8, 9.0) stopped the board's
 # own turn for 25 s with nobody within 1.25 m (HIL H chemistry r1, 140502).
 GUARD_STILL_S = 20.0      # s
+# ...unless the guard is holding for it already: somebody who stopped beside
+# the way is still there after GUARD_STILL_S. Person 8 stood beside the floor-3
+# cartons; the guard held 14 s, then the track aged out of GUARD_STILL_S, the
+# same command went out and the dog walked past at 0.52 m (HIL O biology r1,
+# 132735). So while holding, a still track within GUARD_STICKY_R of where the
+# person was last seen stays a person, until the gap opens or GUARD_GIVE_UP_S.
+GUARD_STICKY_R = 0.25     # m, a held person's centroid jitter while standing
 GUARD_FRONT = 0.35        # m, the body box from the trunk centre: nose...
 GUARD_BACK = 0.35         # ...tail (go2_world crowd DOG_R)...
 GUARD_HALF_W = 0.15       # ...and either side (NOSE_HALF_W, the legs)
@@ -2641,6 +2648,7 @@ class Run:
         self.guard_logged = None  # the last log line while holding
         self.guard_said = None    # the last time it asked
         self.guard_last = None    # (t, x, y): the nearest person last seen within GUARD_X
+        self.guard_held = None    # (x, y): the person the current hold is for (GUARD_STICKY_R)
         self.guard_gave_up = False
 
     def person_guard(self, cmd, pose, tracks, static_at=None):
@@ -2659,9 +2667,16 @@ class Run:
         for the loop to find another way. Logged when it starts, every
         GUARD_LOG_S while it holds, and when it lets go."""
         now, (x, y, yaw) = self.robot.now(), pose
+        held = self.guard_held if self.guard_since is not None else None
+
+        def moving_or_held(t):
+            if getattr(t, "still", 0) * getattr(t, "dt", 0.0) <= GUARD_STILL_S:
+                return True
+            return held is not None and math.hypot(t.x - held[0], t.y - held[1]) < GUARD_STICKY_R
+
         things = [(t.x, t.y, GUARD_PERSON_R) for t in tracks
                   if getattr(t, "far", 0.0) >= GUARD_WALKED_M
-                  and getattr(t, "still", 0) * getattr(t, "dt", 0.0) <= GUARD_STILL_S
+                  and moving_or_held(t)
                   and MIN_RADIUS <= t.r <= MAX_RADIUS
                   and (static_at is None or static_at(t.x, t.y) >= ROBOT_R)]
         near = [th for th in things if body_gap(th[0], th[1], pose, th[2]) < GUARD_X]
@@ -2687,6 +2702,8 @@ class Run:
 
         if hit is not None:
             self.guard_cut = now
+            if hit[1][2] > 0.0:                      # a person, not a board return
+                self.guard_held = (hit[1][0], hit[1][1])
             if self.guard_since is None:
                 self.guard_since = self.guard_logged = now
                 self.guard_said = None
@@ -2698,7 +2715,7 @@ class Run:
         elif self.guard_since is not None and now - self.guard_cut >= GUARD_RELEASE_S:
             print(f"    t={now:6.1f}s  PERSON GUARD lets go after "
                   f"{self.guard_cut - self.guard_since:.1f} s")
-            self.guard_since = None
+            self.guard_since = self.guard_held = None
         if self.guard_since is not None:
             held = now - self.guard_since
             if held >= GUARD_SAY_S:
