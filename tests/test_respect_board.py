@@ -45,21 +45,24 @@ def test_open_ahead_passes_the_plan_through():
 
 def test_pushed_against_the_guard_steps_to_the_roomier_side_then_carries_on():
     run, said = stub(open_(front=0.1, left=0.2, right=0.9))
-    assert run.respect_board((0.4, 0.0, 0.0), (0, 0, 0)) == (0.0, -rb.BOARD_SIDE_V, 0.0)
+    v = rb.side_step_v(0.9)                                    # 0.35: past the guard's 0.86
+    assert run.respect_board((0.4, 0.0, 0.0), (0, 0, 0)) == (0.0, -v, 0.0)
     assert said and "Stepping right" in said[0]
     run.robot.t = 1.0
-    assert run.respect_board((0.4, 0.0, 0.0), (0, -0.1, 0)) == (0.0, -rb.BOARD_SIDE_V, 0.0)  # still closed
+    assert run.respect_board((0.4, 0.0, 0.0), (0, -0.1, 0)) == (0.0, -v, 0.0)  # still closed
     run.robot.free = open_(front=rb.BOARD_CLEAR_M + 0.1)
     assert run.respect_board((0.4, 0.0, 0.0), (0, -0.12, 0)) == (0.4, 0.0, 0.0)
     assert run.board_side is None and run.board_turning is None and len(said) == 1
 
 
-def test_the_trolley_gap_steps_away_from_the_corner():
+def test_the_trolley_gap_has_no_room_for_a_real_step_so_it_turns():
     # (23.2, 8.7) on floor 1: the trolley's corner inside the guard's 0.30 m
-    # band on the left, the wall 0.45 m off on the right. Turning on the spot
-    # never opened it; a step right puts the corner outside the band.
+    # band on the left, the wall 0.45 m off on the right. A step right there
+    # reaches the policy at 0.06 m/s at most: inside its deadzone, it does not
+    # move (VY_MIN). So no step: the turn, the roomier way.
     run, said = stub(open_(front=0.05, left=0.08, right=0.45))
-    assert run.respect_board((0.3, 0.0, 0.1), (23.2, 8.7, 0.0)) == (0.0, -rb.BOARD_SIDE_V, 0.0)
+    assert run.respect_board((0.3, 0.0, 0.1), (23.2, 8.7, 0.0)) == (0.0, 0.0, -rb.BOARD_TURN_W)
+    assert run.board_side is None and "Turning right" in said[0]
     run.robot.t, run.robot.free = 1.2, open_(front=3.0, left=0.22, right=0.31)
     assert run.respect_board((0.3, 0.0, 0.1), (23.2, 8.56, 0.0)) == (0.3, 0.0, 0.1)
     assert not run.board_gave_up and run.board_turning is None
@@ -81,9 +84,9 @@ def test_sidestep_stops_after_its_time_and_turns():
 
 
 def test_sidestep_stops_when_that_side_closes_in():
-    run, said = stub(open_(front=0.1, left=0.2, right=0.5))
-    run.respect_board((0.4, 0.0, 0.0), (0, 0, 0))                                 # step right
-    run.robot.t, run.robot.free = 0.5, open_(front=0.1, left=0.32, right=rb.BOARD_SIDE_ROOM)
+    run, said = stub(open_(front=0.1, left=0.2, right=1.0))
+    assert run.respect_board((0.4, 0.0, 0.0), (0, 0, 0))[1] < 0.0                 # step right
+    run.robot.t, run.robot.free = 0.5, open_(front=0.1, left=0.32, right=0.6)    # too little now
     assert run.respect_board((0.4, 0.0, 0.0), (0, -0.06, 0)) == (0.0, 0.0, -rb.BOARD_TURN_W)
 
 
@@ -97,7 +100,7 @@ def test_a_turning_plan_is_turned_its_way_not_the_roomier_side():
 
 def test_a_plan_going_straight_still_steps_to_the_roomier_side():
     run, said = stub(open_(front=0.15, left=2.2, right=0.0))
-    assert run.respect_board((0.7, 0.0, rb.BOARD_PLAN_W / 2), (0, 0, 0)) == (0.0, rb.BOARD_SIDE_V, 0.0)
+    assert run.respect_board((0.7, 0.0, rb.BOARD_PLAN_W / 2), (0, 0, 0)) == (0.0, rb.VY_MIN, 0.0)
 
 
 def test_after_a_sidestep_the_turn_is_the_plans_way():
@@ -190,8 +193,8 @@ def test_a_weak_plan_the_other_way_does_not_undo_the_roomier_side():
     # Live run, same gap: turning left (the roomier side, the plan nearly
     # straight), the plan's -0.40 for the same heading turned it right, into
     # the trolley, where it stuck for 20 s while the plan asked left at 1.3.
-    run, said = stub(open_(front=0.0, left=0.58, right=0.09))
-    assert run.respect_board((0.55, 0.0, -0.28), (23.12, 9.97, 0.28)) == (0.0, rb.BOARD_SIDE_V, 0.0)
+    run, said = stub(open_(front=0.0, left=0.9, right=0.09))
+    assert run.respect_board((0.55, 0.0, -0.28), (23.12, 9.97, 0.28)) == (0.0, rb.side_step_v(0.9), 0.0)
     run.robot.t = rb.BOARD_SIDE_S + 0.1                              # stepped nowhere: turn
     assert run.respect_board((0.55, 0.0, -0.28), (23.12, 9.97, 0.28))[2] == rb.BOARD_TURN_W
     for k in range(1, 20):
@@ -253,7 +256,7 @@ def test_crawled_to_a_stop_by_the_guard_counts_as_stuck():
     for k in range(30):
         run.robot.t = 0.1 * k
         out = run.respect_board((0.3, 0.0, 0.0), (44.6, 8.7, 0.0))      # not moving
-    assert out == (0.0, rb.BOARD_SIDE_V, 0.0) and "Stepping left" in said[0]
+    assert out == (0.0, rb.VY_MIN, 0.0) and "Stepping left" in said[0]
 
 
 def test_walking_on_is_not_stuck():
@@ -262,3 +265,23 @@ def test_walking_on_is_not_stuck():
         run.robot.t = 0.1 * k
         out = run.respect_board((0.3, 0.0, 0.0), (44.0 + 0.03 * k, 8.7, 0.0))
     assert out == (0.3, 0.0, 0.0) and not said
+
+
+def test_side_step_v_steps_past_the_guard_and_the_deadzone():
+    assert rb.side_step_v() == rb.VY_MIN                    # nothing that way
+    assert rb.side_step_v(1.0) == rb.VY_MIN                 # the guard's full speed
+    v = rb.side_step_v(0.9)                                 # scaled 0.857: ask more
+    assert rb.VY_MIN < v <= rb.VY_MAX and math.isclose(v * 0.6 / 0.7, rb.VY_MIN)
+    assert math.isclose(rb.side_step_v(0.825), rb.VY_MAX)   # the least room that steps
+    assert rb.side_step_v(0.8) is None                      # no speed gets through
+    assert rb.side_step_v(0.38) is None                     # the EE lab door, HIL 12-03
+    assert rb.side_step_v(None) is None                     # blind board
+
+
+def test_the_ee_door_jamb_gets_no_sidestep():
+    # HIL 12-03 091735: 0.38 m to the jamb on the right, the room the other
+    # side of it. The old 0.12 m/s step reached the policy at 0.01: no step,
+    # a turn the plan's way instead.
+    run, said = stub(open_(front=0.1, left=0.5, right=0.38))
+    out = run.respect_board((0.4, 0.0, 0.0), (33.1, 10.48, 2.95))
+    assert out[1] == 0.0 and out[2] != 0.0 and run.board_side is None

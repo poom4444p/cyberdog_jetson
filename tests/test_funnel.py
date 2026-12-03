@@ -97,3 +97,28 @@ def test_route_offset_is_the_distance_to_the_rest_of_the_route():
     assert abs(rb.route_offset((43.38, 8.91), route, 1) - 1.62) < 1e-9   # HIL 11-09: off it
     assert rb.route_offset((45.1, 8.0), route, 1) < rb.FUNNEL_OFF         # on it
     assert abs(rb.route_offset((44.0, 8.0), route, 2) - math.hypot(1.0, 1.0)) < 1e-9  # walked part not counted
+
+
+# The EE lab's door (floor 2) as the squared walk line gives it: beside the lane.
+EE_GATE = ((33.0, 10.6), (33.0, 11.37), (0.0, 1.0))
+
+
+def test_along_the_wall_it_walks_on_to_the_axis_before_turning_in():
+    # Walking west 1 m east of the axis: the point steered at is on the axis,
+    # just before the frame -- not one in the doorway, which cut the corner.
+    (tx, ty), _ = rb.Run.funnel([EE_GATE], (34.0, 10.29), (33.0, 12.0), off_route=False,
+                                heading=math.pi)
+    assert abs(tx - 33.0) < 1e-6 and abs(ty - (10.6 - rb.DOOR_PIVOT_BACK)) < 1e-6
+
+
+def test_on_the_axis_or_facing_the_door_it_goes_in():
+    for xy, heading in (((33.05, 10.45), math.pi), ((33.3, 10.3), math.pi / 2)):
+        (tx, ty), _ = rb.Run.funnel([EE_GATE], xy, (33.0, 12.0), off_route=False,
+                                    heading=heading)
+        assert ty > 10.6                                 # a point in the doorway
+
+
+def test_without_a_heading_nothing_changes():
+    assert (rb.Run.funnel([EE_GATE], (34.0, 10.29), (33.0, 12.0), off_route=False)
+            == rb.Run.funnel([EE_GATE], (34.0, 10.29), (33.0, 12.0), off_route=False,
+                             heading=math.pi / 2))

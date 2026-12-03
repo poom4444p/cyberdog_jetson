@@ -174,7 +174,7 @@ def center_doors(points, says, grid, doors, walls):
         # length grows by how much more than DOOR_INNER its half depth is
         extra = max(0.0, _door_depth(grid, labels, hit, centre, n) - DOOR_INNER)
         inner = DOOR_INNER + extra
-        done = False
+        done, sharp = False, None   # sharp: (i0, i1, beyond) of a turn too sharp to round
         for app in (d + extra for d in DOOR_APPROACH):
             for bey in (d + extra for d in DOOR_BEYOND):
                 i0, i1 = i, i + 1
@@ -193,6 +193,8 @@ def center_doors(points, says, grid, doors, walls):
                 come = ap - np.asarray(pts[k])
                 if np.linalg.norm(come) > 1e-6 and (
                         np.dot(come, n) / np.linalg.norm(come) < math.cos(DOOR_MAX_TURN)):
+                    if sharp is None:
+                        sharp = (i0, i1, bey)
                     continue                      # a corner too sharp to round before the door
                 new = [tuple(centre - n * app), tuple(centre - n * inner),
                        tuple(centre + n * inner), tuple(centre + n * bey)]
@@ -206,9 +208,52 @@ def center_doors(points, says, grid, doors, walls):
                     break
             if done:
                 break
+        if not done and sharp is not None:
+            # A door on the lane's own side, too close to its wall for any turn
+            # onto the axis to be rounded (DOOR_MAX_TURN): the line used to stay
+            # on its slant, and the dog followed it into the jamb -- the
+            # electrical engineering lab's east jamb at (33.7, 10.86), 0.3 m off
+            # the axis, every HIL run of round I and twin-board seed 3 (12-02).
+            # Square and centred all the same: along the lane to the axis, a
+            # corner there (turned on the spot, see Run.funnel), then straight in.
+            done = _corner_on_axis(pts, says, grid, centre, n, inner, sharp)
+            if done:
+                i = sharp[0] + 4
         if not done:
             i += 1
     return pts, says
+
+
+def _corner_on_axis(pts, says, grid, centre, n, inner, sharp):
+    """center_doors' fallback for a door beside the lane: the lane's last leg
+    before the doorway (pts[i0] -> pts[i0 + 1]) carried on to the doorway's
+    axis, a corner there, then square through the middle. True if it fitted
+    (all of it free)."""
+    i0, i1, bey = sharp
+    if i0 + 1 >= len(pts):
+        return False
+    b = np.asarray(pts[i0])
+    d = np.asarray(pts[i0 + 1]) - b
+    if np.linalg.norm(d) < 1e-6:
+        return False
+    d = d / np.linalg.norm(d)
+    side = np.array([-n[1], n[0]])                # along the wall
+    den = float(np.dot(d, side))
+    if abs(den) < 0.5:                            # not walking along the wall
+        return False
+    t = float(np.dot(centre - b, side)) / den     # metres on along the lane to the axis
+    corner = b + d * t
+    if t < 0 or float(np.dot(corner - centre, n)) > -inner:
+        return False                              # behind the dog, or in the doorway
+    new = [tuple(corner), tuple(centre - n * inner), tuple(centre + n * inner),
+           tuple(centre + n * bey)]
+    line = [pts[i0]] + new + [pts[i1]]
+    if not all(_free_line(grid, p, q) for p, q in zip(line, line[1:])):
+        return False
+    moved = [w for s in says[i0 + 1:i1] for w in s]
+    pts[i0 + 1:i1] = new
+    says[i0 + 1:i1] = [moved, [], [], []]
+    return True
 
 
 CORNER_CLEAR = 0.75   # metres from the rounded line to the nearest blocked cell (walls in

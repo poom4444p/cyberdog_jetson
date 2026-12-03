@@ -14,6 +14,8 @@ dog on go2_board does neither:
     SLOW_M..STOP_M of the body (go2_board.lidar: the same code, run here on
     the twin's own Mid-360 scan), and run_building works with it as it does
     on the board (respect_board, step_aside: GUARDED).
+  - it does not step sideways slower than SIDE_DEAD_VY from standing: the
+    policy's deadzone, after the guard has scaled the step (side_deadzone).
 
 The fit is on the brain's clock, and the Mac's world runs ~0.83x real time,
 so the gains below are the fitted ones / 0.83: the policy's own, which is what
@@ -36,6 +38,17 @@ TURN_GAIN = (0.24, 0.58, 0.75, 0.84)
 TURN_TAU = 0.10           # s, first-order smoothing of the turn rate
 TURN_DELAY = 0.10         # s before a turn command starts to act (fit: 0.15 s on
                           # the brain's clock; two 20 Hz ticks here)
+
+
+SIDE_DEAD_VY = 0.30       # m/s: go2_flat_v5 does not step sideways below this...
+SIDE_DEAD_VX = 0.05       # ...walking no faster than this (sim2sim_mujoco from
+                          # standing, 12-03: 0.12 / 0.20 / 0.25 -> 0.00, 0.30 -> 0.28;
+                          # HIL 12-03 091735: -0.20 asked for 285 s, never moved)
+
+
+def side_deadzone(vx, vy):
+    """The sideways speed the policy walks, given what passed the guard."""
+    return 0.0 if abs(vx) < SIDE_DEAD_VX and abs(vy) < SIDE_DEAD_VY else vy
 
 
 def turn_gain(vx):
@@ -94,6 +107,7 @@ class BoardModelRobot(MujocoRobot):
         gx, gy, _ = self._board.guard(vx, vy, w, self._clearance(), self.sim_time)
         if (gx, gy) != (vx, vy):
             self.guarded_ticks += 1
+        gy = side_deadzone(gx, gy)
         delay = int(round(TURN_DELAY / self.CONTROL_DT))
         self._w_queue.append(w)
         w_cmd = self._w_queue.pop(0) if len(self._w_queue) > delay else 0.0

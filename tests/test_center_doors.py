@@ -119,14 +119,10 @@ def test_axis_is_square_beside_the_stairwell_zone(router):
 
 DOORS_OWN_SIDE = {"biology lab": (3, 33.0), "electrical engineering lab": (2, 33.0),
                   "room 106": (1, 3.0)}               # name -> (floor, door x), wall y 11
+SQUARED = {"biology lab", "electrical engineering lab"}   # lane._corner_on_axis fits
 
 
-@pytest.mark.parametrize("name", sorted(DOORS_OWN_SIDE))
-def test_door_on_the_lanes_own_side_keeps_the_old_line(router, name):
-    # The lane runs 0.9 m off the north wall, so the approach point would
-    # sit on it: a 90 deg corner at the door, no room to round it. The
-    # selftest's handler swung into the wall / the floor-2 crate there.
-    # Such doors keep the line the lane gave.
+def _own_side_lines(router, name):
     import cyberdog.planning.building_router as br
     tgt = router.resolve(name, 1, START)
     floor, route = router.plan(1, START, tgt)[-1]
@@ -139,17 +135,44 @@ def test_door_on_the_lanes_own_side_keeps_the_old_line(router, name):
         br.center_doors = real
     door = (DOORS_OWN_SIDE[name][1], 11.0)
     near = lambda line: [p for p in line[0] if math.dist(p, door) < 2.0]
-    assert near(with_fix) == near(without)
+    return near(with_fix), near(without), door
 
 
-def test_sharp_turn_onto_the_axis_is_refused(router):
+@pytest.mark.parametrize("name", sorted(SQUARED))
+def test_door_on_the_lanes_own_side_is_square_and_centred(router, name):
+    # The lane runs ~0.7 m off the wall the door is in: no room to round a turn
+    # onto the axis (DOOR_MAX_TURN), and the old slanted line (0.25-0.3 m off
+    # the axis) took the dog into the EE lab's east jamb (HIL round I 0/3 clean,
+    # 12-02). Now: along the lane to the axis, a corner there, straight in.
+    near, without, (dx, wall_y) = _own_side_lines(router, name)
+    assert near != without
+    on_axis = [p for p in near if abs(p[0] - dx) < 0.01]
+    assert len(on_axis) >= 3
+    assert min(p[1] for p in on_axis) < wall_y - 0.4       # on the axis before the frame
+    # and nothing crosses the wall's line off the axis
+    for a, b in zip(near, near[1:]):
+        if min(a[1], b[1]) < wall_y < max(a[1], b[1]):
+            assert abs(a[0] - dx) < 0.01 and abs(b[0] - dx) < 0.01
+
+
+def test_door_on_the_lanes_own_side_keeps_the_old_line_where_the_corner_does_not_fit(router):
+    # room 106: from the main entrance the fallback does not fit (its line to
+    # the door is not the lane's straight leg along the wall), so the line stays.
+    near, without, _ = _own_side_lines(router, "room 106")
+    assert near == without
+
+
+def test_sharp_turn_onto_the_axis_goes_to_the_axis_first(router):
     floor = 1
     g = router.plan_grids[floor]
     # along the lane by the north wall, then up through room 106's door (3, 11)
     pts = [(8.0, 10.1), (3.0, 10.1), (3.0, 13.0)]
     says = [[], [], []]
     out, _ = lane.center_doors(pts, says, g, router.doorways(floor), router.lane_walls(floor))
-    assert out == pts
+    corner = out[1]
+    assert abs(corner[1] - 10.1) < 1e-6 and abs(corner[0] - 3.0) < 0.05   # on the lane, at the axis
+    assert all(abs(p[0] - corner[0]) < 1e-6 or abs(p[0] - 3.0) < 0.05 for p in out[1:])
+    assert out[0] == pts[0] and out[-1] == pts[-1]
 
 
 PINCH_X = (38.4, 39.6)         # wing corridor: vending's east face, cabinet's west face
