@@ -49,6 +49,7 @@ def run_with(robot):
     run = types.SimpleNamespace(robot=robot, evading=0.0, evade={"steps": 0, "ticks": 0},
                                 evade_said=(-math.inf, 0.0), say=said.append)
     run.handler_room = rb.Run.handler_room.__get__(run)
+    run.side_v = rb.Run.side_v.__get__(run)
     run.step_aside = rb.Run.step_aside.__get__(run)
     return run, said
 
@@ -66,8 +67,9 @@ def test_board_with_no_room_that_way_does_not_step_there():
     assert said == [] and run.evading == 0.0
 
 
-def test_room_exactly_at_the_threshold_is_not_enough():
-    run, _ = run_with(Board(left=rb.BOARD_SIDE_ROOM, right=1.0))
+def test_room_the_guard_slows_into_the_deadzone_is_not_enough():
+    # 0.8 m: the guard passes 0.71 of any speed, under VY_MIN even at VY_MAX.
+    run, _ = run_with(Board(left=0.8, right=1.0))
     assert run.step_aside(Live(), [oncoming()], (0.0, 0.0, 0.0)) == 0.0
 
 
@@ -97,3 +99,8 @@ def test_a_flickering_step_aside_is_said_once_until_it_changes_side():
     run.evading = 0.0
     run.step_aside(Live(), [oncoming()], (0.0, 0.0, 0.0))
     assert len(said) == 2
+
+
+def test_with_some_room_the_step_is_asked_faster_to_get_past_the_guard():
+    run, _ = run_with(Board(left=0.9, right=1.0))
+    assert run.step_aside(Live(), [oncoming()], (0.0, 0.0, 0.0)) == rb.side_step_v(0.9)

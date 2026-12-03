@@ -331,12 +331,35 @@ BOARD_STALL_S, BOARD_STALL_M = 2.0, 0.05   # asked forward this long, moved less
 # turning on the spot swings the nose into the trolley or the wall, and in the
 # 0.90 m gap between them both ways stayed closed (every time, at (23.2, 8.6)).
 # A few centimetres sideways, towards the side the board sees more room on,
-# puts the corner outside the band. Never backwards; slow, with a person on
-# the handle; only towards a side with more than the guard's 0.30 m stop.
-BOARD_SIDE_V = 0.12        # m/s sideways
+# puts the corner outside the band. Never backwards; only towards a side the
+# dog really steps to (side_step_v), at the speed that steps it.
 BOARD_SIDE_M = 0.25        # m sideways at most, then turn
 BOARD_SIDE_S = 3.0         # s sideways at most, then turn
-BOARD_SIDE_ROOM = 0.35     # m free on that side to step into it at all
+# go2_flat_v5 does not step sideways below VY_MIN from standing: sim2sim_mujoco,
+# asked 0.12 / 0.20 / 0.25 / 0.30 / 0.40 m/s, walked 0.00 / 0.00 / 0.00 / 0.28 /
+# 0.38 (12-03). And the board's guard scales a sidestep by the room that way
+# (lidar STOP_M..SLOW_M) before the policy sees it: at the floor-2 EE lab door
+# (HIL 12-03 091735) the dog asked -0.20 m/s with 0.38 m free on its right --
+# about 0.02 reached the policy -- every tick for 285 s, and never moved.
+VY_MIN = 0.30              # m/s the policy steps sideways at, at least
+VY_MAX = 0.40              # m/s the policy is trained to (policy_spec.json)
+try:
+    from go2_board.lidar import SLOW_M as BOARD_SLOW_M, STOP_M as BOARD_STOP_M
+except ImportError:        # go2_board not installed: its values (12-03)
+    BOARD_STOP_M, BOARD_SLOW_M = 0.30, 1.00
+
+
+def side_step_v(free=float("inf")):
+    """m/s to ask sideways so that the dog does step, with `free` m of room
+    that way on the board (inf: nothing seen, or no board), or None where no
+    speed the policy takes gets past the board's guard and the policy's
+    deadzone (under ~0.83 m)."""
+    if free is None:
+        return None
+    scale = min(1.0, max(0.0, (free - BOARD_STOP_M) / (BOARD_SLOW_M - BOARD_STOP_M)))
+    if scale * VY_MAX < VY_MIN - 1e-9:
+        return None
+    return min(VY_MAX, VY_MIN / scale)
 # ...unless the plan is turning: then the turn is the plan's, not the roomier
 # side's. Facing a trolley at 30 deg in that gap, the plan asked -1.0 rad/s
 # (right, round it) and the roomier side was left: stepping left took the nose
@@ -1090,7 +1113,7 @@ SWING_V = 0.30            # m/s walked while easing a turn a pivot would have ma
 SWING_EASE = (0.5, 0.25, 0.0)   # fractions of the turn rate tried, in order
 SIDE_MIN_W = 0.05         # rad/s: a turn rate below this does not pick the side
                           # of a sidestep (see spare_handler)
-SIDE_V = 0.20             # m/s sideways, towards the turn, when no eased turn
+SIDE_V = VY_MIN           # m/s sideways, towards the turn, when no eased turn
                           # walking forward is clear. Setting off round somebody
                           # who stopped in its lane, the dog had them in front and
                           # its user 0.5 m from the wall beside it: walking on
@@ -1098,7 +1121,8 @@ SIDE_V = 0.20             # m/s sideways, towards the turn, when no eased turn
                           # wall (Gate D on main, --vamos, room 101 seeds 2, 3,
                           # 8, 9, room 201 seed 10). A step sideways takes both
                           # away from the wall; the turn follows once there is
-                          # room for it.
+                          # room for it. On a guarded robot: Run.side_v (was
+                          # 0.20, inside the policy's deadzone: see VY_MIN).
 SWING_NOSE = 0.30         # metres ahead of the dog's centre its front legs reach.
                           # An eased command walks on while the turn waits, so
                           # the front of the body has to stay clear too, not
@@ -2342,10 +2366,10 @@ class Run:
             forward) while the plan is turning (over BOARD_PLAN_W): stop, and
             turn slowly the plan's way, saying so, until the front opens
             (BOARD_CLEAR_M);
-          - pushed against it while the plan is going straight: step slowly
+          - pushed against it while the plan is going straight: step
             sideways towards the side the board sees more room on -- at most
-            BOARD_SIDE_M or BOARD_SIDE_S, and only while that side has more
-            than BOARD_SIDE_ROOM;
+            BOARD_SIDE_M or BOARD_SIDE_S, and only while that side has the
+            room for a step the dog really takes (side_step_v);
           - still closed: turn slowly the plan's way (or the roomier side's),
             and round the other way when the plan asks it for
             BOARD_PLAN_TICKS towards a heading it did not want before;
@@ -2402,7 +2426,7 @@ class Run:
             sign = roomier()
             if planned() is not None:
                 turn(planned(), "Too close to something ahead. ")   # the plan's way round
-            elif room(sign) > BOARD_SIDE_ROOM:
+            elif side_step_v(room(sign)) is not None:
                 side = self.board_side = (sign, now, x, y)
                 self.say("Too close to something ahead. Stepping "
                          + ("left" if sign > 0 else "right") + " to find the way.")
@@ -2414,9 +2438,10 @@ class Run:
             if free["front"] >= BOARD_CLEAR_M:
                 self.board_side = None                       # open again: the plan takes over
                 return (vx, vy, w)
+            v = side_step_v(room(sign))
             if (now - t0 < BOARD_SIDE_S and math.dist((x, y), (x0, y0)) < BOARD_SIDE_M
-                    and room(sign) > BOARD_SIDE_ROOM):
-                return (0.0, BOARD_SIDE_V * sign, 0.0)
+                    and v is not None):
+                return (0.0, v * sign, 0.0)
             self.board_side = None                           # stepped as far as it may: turn
             turn(planned() or roomier())
         if self.board_turning is not None:
@@ -2721,6 +2746,18 @@ class Run:
             clear = clear and live(x + d * math.cos(yaw), y + d * math.sin(yaw)) >= need
         return worst, clear, walls, body
 
+    def side_v(self, sign):
+        """m/s to step sideways towards `sign` (+1 left) that does move the
+        dog, or None. A robot with its own LiDAR guard (go2_board, the twin
+        modelling it) goes by the board's room that way; a blind board steps
+        nowhere. Without one: SIDE_V."""
+        if not getattr(self.robot, "GUARDED", False):
+            return SIDE_V
+        board = self.robot.board_clearance()
+        if board is None:
+            return None
+        return side_step_v(board["left" if sign > 0 else "right"])
+
     def spare_handler(self, live, pose, cmd, limit, people=()):
         """`cmd`, with its turn eased where it would swing the person into
         something. See HANDLER_ROOM. `limit` is the speed every other rule
@@ -2792,10 +2829,14 @@ class Run:
         # sidestep.
         side = (math.copysign(1.0, w) if abs(w) >= SIDE_MIN_W
                 else self.side_held)
-        if (best is None or best[0] < rank(min(HANDLER_ROOM, now), wall_now)) and side:
+        # Only at a speed the dog does step at, past the board's guard: a
+        # sidestep that does not move it held it at the EE lab door for 285 s
+        # (see VY_MIN). None: no sidestep, the turn or the hold below decides.
+        step_v = self.side_v(side) if side else None
+        if (best is None or best[0] < rank(min(HANDLER_ROOM, now), wall_now)) and step_v:
             # Nothing walking forward will do: step sideways. See SIDE_V.
             for f in SWING_EASE:
-                alt = (0.0, side * SIDE_V, w * f)
+                alt = (0.0, side * step_v, w * f)
                 room, clear, aw, _ = self.swing(live, pose, alt, people, need=need)
                 if not clear:
                     continue
@@ -3442,8 +3483,8 @@ class Run:
         ce_rrt.HANDLER_SEP of anybody's predicted path.
 
         On a robot with its own LiDAR guard (go2_board) the board's word on
-        the room sideways goes too, as in respect_board: a step needs more
-        than BOARD_SIDE_ROOM free that way, and a blind board (no fresh
+        the room sideways goes too, as in respect_board: a step goes only
+        where the dog really steps, at that speed (side_v), and a blind board (no fresh
         frame) gets no step. The brain's own clearance once judged a step
         towards the trolley fine with 0.09 m free on the board."""
         x, y, yaw = pose
@@ -3493,9 +3534,11 @@ class Run:
                   min(PLAN_NOSE, nose(x, y)),
                   min(HANDLER_ROOM, self.handler_room(live, x, y, yaw)))
         best, best_d = 0.0, stay + EVADE_GAIN
-        for v in (SIDE_V, -SIDE_V):
-            if board is not None and board["left" if v > 0 else "right"] <= BOARD_SIDE_ROOM:
+        for sign in (1.0, -1.0):
+            v = self.side_v(sign)
+            if not v:
                 continue                                 # the board sees too little room that way
+            v *= sign
             s_ = v * EVADE_STEP_T
             ex, ey = x + lx * s_, y + ly * s_
             if lift.in_doorway((ex, ey)):
