@@ -240,6 +240,27 @@ def test_a_person_held_for_stays_one_past_guard_still_s():
     assert run.guard_since == 0.0
 
 
+def test_a_held_person_past_guard_still_s_does_not_stop_a_turn_on_the_spot():
+    # HIL P chemistry r3 141520: a track kept on the floor-3 cartons stopped
+    # the board's turn on the spot 25 s with nobody within 0.86 m.
+    run, _ = stub()
+    pose = (42.44, 8.96, math.radians(-80))
+    ticks = int(rb.GUARD_STILL_S / 0.05)
+    assert run.person_guard((0.0, 0.0, 0.40), pose, [person(41.81, 9.12, still=ticks - 1)]) == (0.0, 0.0, 0.0)
+    run.robot.t = 0.5
+    assert run.person_guard((0.0, 0.0, 0.40), pose, [person(41.81, 9.12, still=ticks + 10)]) == (0.0, 0.0, 0.40)
+
+
+def test_a_held_person_past_guard_still_s_at_touching_distance_no_turn():
+    run, _ = stub()
+    ticks = int(rb.GUARD_STILL_S / 0.05)
+    p = (0.35 + R + 0.05, 0.10)                                      # 0.05 m off the nose
+    run.person_guard((0.3, 0.0, 0.0), (0.0, 0.0, 0.0), [person(*p, still=ticks - 1)])
+    assert run.guard_since == 0.0
+    run.robot.t = 0.5
+    assert run.person_guard((0.0, 0.0, 0.8), (0.0, 0.0, 0.0), [person(*p, still=ticks + 10)]) == (0.0, 0.0, 0.0)
+
+
 def test_a_held_still_track_elsewhere_is_not_kept():
     run, _ = stub()
     ticks = int(rb.GUARD_STILL_S / 0.05)
