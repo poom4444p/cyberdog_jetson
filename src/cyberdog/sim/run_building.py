@@ -226,6 +226,13 @@ EXCUSE_S = 6.0            # s between asking a person in the way to let us by
 # people by width and height, and waiting on people only, stood the dog in
 # front of anything person-sized asking it to move: HIL 11-17.)
 ASK_S = 20.0              # s of asking before finding another way
+# ...unless closing the spot leaves no way on at all: then finding another way
+# is the end of the trip, and somebody standing in the only gap is worth
+# waiting for. The dog stands and asks ONLY_WAY_S longer, never walking past;
+# it goes on if they move, and stops only after that (HIL Q, R chemistry: a
+# person in the floor-3 north carton gap, "no route" after 20 s of asking).
+ONLY_WAY_S = 60.0
+ONLY_WAY = "There is no other way. Waiting here for the way to clear."
 BLOCK_AHEAD = 2.5         # m ahead of the dog the thing in the way is looked for
 BLOCK_HALF = 0.30         # m either side of it, along the way, closed on the map
 BLOCK_SPAN = 2.5          # m either side of the way, across it, closed with it
@@ -1520,6 +1527,33 @@ def close_spot(router, floor, xy, yaw):
                 g.grid[r, col] = 100
 
 
+def no_other_way(router, floor, spot, yaw, here, goal, stops=None):
+    """Would closing the way at `spot` (close_spot) leave no way on from
+    `here`? With `stops` (the rest of the trip), the question main's reroute
+    asks: does plan_stops still find them -- by the stairs, say, when the way
+    to the lift is closed. Without, a route on `floor` to `goal`. The grid is
+    left as it was. See ONLY_WAY_S."""
+    g = router.plan_grids[floor]
+    saved = g.grid.copy()
+    try:
+        close_spot(router, floor, spot, yaw)
+        if stops is None:
+            return router.walk_m(floor, tuple(here), tuple(goal)) is None
+        try:
+            plan_stops(router, stops, start=(floor, tuple(here)))
+        except (NoAccessibleRoute, NoRoute):
+            return True
+        return False
+    finally:
+        g.grid[...] = saved
+
+
+class NoRoute(SystemExit):
+    """plan_stops found no route at all. Still the end of the program when the
+    trip is first planned; a reroute mid-trip catches it and stops the dog
+    properly -- said out loud, lying down -- instead of exiting from under it."""
+
+
 def plan_stops(router, stops, consent=None, start=None):
     """Stops -> [Leg], following the planner's own floor handoffs.
 
@@ -1582,7 +1616,7 @@ def plan_stops(router, stops, consent=None, start=None):
                                   transit.lift_m, transit.stairs_m)
         planned = router.plan(floor, xy, target, lift_stop=lift.WAIT_XY, transit=transit)
         if planned is None:
-            raise SystemExit(f"no route to {name}")
+            raise NoRoute(f"no route to {name}")
         via = transit.kind if transit is not None else None
         for j, (f, route) in enumerate(planned):
             pts, says = router.walk_line(f, route)
@@ -1801,6 +1835,8 @@ class Run:
         self.tracker = Tracker(self.robot.CONTROL_DT)
         self.waiting_for = None        # the track being yielded to, if any
         self.reroute = None            # (floor, (x, y), yaw) of the spot to close: see ASK_S
+        self.only_way = {}             # see only_way_here
+        self.trip_rest = None          # the stops still to go, set by main: see no_other_way
         self.passing = None            # where the person being gone round stands
         self.passer_near = False       # someone passing in another lane within PASS_R
         self.overtakers_said = []      # tracks "Someone passing" has been said for
@@ -2666,6 +2702,7 @@ class Run:
         self.guard_last = None    # (t, x, y): the nearest person last seen within GUARD_X
         self.guard_held = None    # (x, y): the person the current hold is for (GUARD_STICKY_R)
         self.guard_gave_up = False
+        self.guard_gave_up_on = None  # guard_since of the hold whose give-up was logged
 
     def person_guard(self, cmd, pose, tracks, static_at=None):
         """The last word on the command before the handle: see GUARD_X.
@@ -2745,7 +2782,9 @@ class Run:
                     self.say(EXCUSE)
                     self.guard_said = now
             if held >= GUARD_GIVE_UP_S:
-                print(f"    t={now:6.1f}s  PERSON GUARD gives up after {held:.1f} s")
+                if self.guard_gave_up_on != self.guard_since:     # once: see ONLY_WAY_S
+                    self.guard_gave_up_on = self.guard_since
+                    print(f"    t={now:6.1f}s  PERSON GUARD gives up after {held:.1f} s")
                 self.guard_gave_up = True
         return out
 
@@ -3160,11 +3199,40 @@ class Run:
             return None
         return self.wait_for(person, xy, yaw)
 
-    def ask_in_way(self, over, n):
+    def only_way_here(self, path, floor, points, pose, goal, tracks=()):
+        """Is the thing in the way standing in the only way on to `goal`
+        (no_other_way)? Decided once per stand-off -- `path` is which stop
+        found it ("ask", "blind", "guard"), and its entry in self.only_way is
+        dropped when that stand-off ends -- said out loud when it is, and
+        logged with the nearest track, to tell a person from a crate
+        afterwards. See ONLY_WAY_S."""
+        if path not in self.only_way:
+            spot = blocked_point(points, pose)
+            alone = no_other_way(self.router, floor, spot, pose[2], pose[:2], goal,
+                                 self.trip_rest)
+            self.only_way[path] = alone
+            near = min(tracks, key=lambda t: math.hypot(t.x - pose[0], t.y - pose[1]),
+                       default=None)
+            print(f"    [only way] blocked at ({spot[0]:.2f}, {spot[1]:.2f}) from "
+                  f"({pose[0]:.2f}, {pose[1]:.2f}): {'no other way' if alone else 'another way'}"
+                  + ("" if near is None else
+                     f"; nearest track ({near.x:.2f}, {near.y:.2f}) "
+                     f"{math.hypot(near.x - pose[0], near.y - pose[1]):.2f} m r {near.r:.2f} "
+                     f"still {getattr(near, 'still', 0) * getattr(near, 'dt', 0.0):.1f} s"))
+            if alone:
+                self.say(ONLY_WAY)
+        return self.only_way[path]
+
+    def ask_in_way(self, over, n, where=None):
         """Past BLOCKED_S with no way round (`over` ticks past it): True while
         ASK_S is not up -- the caller stands still -- with EXCUSE said every
-        EXCUSE_S, whatever is there. Then False: find_another_way."""
-        if over > ASK_S * FPS:
+        EXCUSE_S, whatever is there. Then False: find_another_way. `where`,
+        (floor, points, pose, goal, tracks): past ASK_S, stand ONLY_WAY_S
+        longer if that is the only way on (only_way_here)."""
+        if over <= ASK_S * FPS:
+            self.only_way.pop("ask", None)
+        elif not (where is not None and over <= (ASK_S + ONLY_WAY_S) * FPS
+                  and self.only_way_here("ask", *where)):
             return False
         if self.excused is None or n - self.excused >= EXCUSE_S * FPS:
             self.say(EXCUSE)
@@ -3688,6 +3756,7 @@ class Run:
         hunting = halted = False
         stalled = no_goal = unseen = 0
         self.excused = None                  # see ask_in_way
+        self.only_way = {}                   # see only_way_here
         self.reroute = None                  # see find_another_way
         self.guard_reset()                   # see person_guard
         blind_n = 0                          # ticks blind ahead: see BLIND_FRAC
@@ -4156,7 +4225,8 @@ class Run:
                     or self.plan is not None or blind):
                 progress = (x, y, n, yaw)    # waiting for somebody is not getting nowhere
             elif n - progress[2] > BLOCKED_S * FPS:
-                if self.ask_in_way(n - progress[2] - BLOCKED_S * FPS, n):
+                where = (floor, live.points, (x, y, yaw), waypoints[-1], tracks)
+                if self.ask_in_way(n - progress[2] - BLOCKED_S * FPS, n, where):
                     speed, err = 0.0, 0.0
                 else:
                     self.find_another_way(floor, live.points, (x, y, yaw),
@@ -4193,7 +4263,8 @@ class Run:
                         and not something_behind(live.points, (x, y, yaw))):
                     speed, err = -BACK_V, 0.0
                 if stalled > BLOCKED_S * FPS and not blind:      # blind: see BLIND_FRAC
-                    if self.ask_in_way(stalled - BLOCKED_S * FPS, n):
+                    where = (floor, live.points, (x, y, yaw), waypoints[-1], tracks)
+                    if self.ask_in_way(stalled - BLOCKED_S * FPS, n, where):
                         speed, err = 0.0, 0.0        # not backing into the handle either
                     else:
                         self.find_another_way(floor, live.points, (x, y, yaw),
@@ -4236,7 +4307,9 @@ class Run:
                         halted = True
                         self.say("Stopping. I have no clear way past.")
                     if (stalled > BLOCKED_S * FPS and not blind and not
-                            self.ask_in_way(stalled - BLOCKED_S * FPS, n)):
+                            self.ask_in_way(stalled - BLOCKED_S * FPS, n,
+                                            (floor, live.points, (x, y, yaw),
+                                             waypoints[-1], tracks))):
                         self.find_another_way(floor, live.points, (x, y, yaw),
                                               f"free_destination found no gap round what the "
                                               f"LiDAR saw for {BLOCKED_S:.0f} s at "
@@ -4325,7 +4398,10 @@ class Run:
                     self.say("Stopping. Something is right in front of me.")
                 if (blind_n - 1) % int(EXCUSE_S * FPS) == 0:
                     self.say(EXCUSE)
-                if blind_n > (BLOCKED_S + ASK_S) * FPS:
+                if blind_n > (BLOCKED_S + ASK_S) * FPS and not (
+                        blind_n <= (BLOCKED_S + ASK_S + ONLY_WAY_S) * FPS
+                        and self.only_way_here("blind", floor, live.points, (x, y, yaw),
+                                               waypoints[-1], tracks)):
                     self.find_another_way(floor, live.points, (x, y, yaw),
                                           f"no returns ahead -- something inside the "
                                           f"LiDAR's minimum range -- for {BLOCKED_S:.0f} s "
@@ -4333,6 +4409,7 @@ class Run:
                     return False, n
             else:
                 blind_n = 0
+                self.only_way.pop("blind", None)
             if (cmd[0] or cmd[1]) and closing_on(tracks, (x, y, yaw), cmd):
                 cmd = (0.0, 0.0, cmd[2])          # see KEEP_OFF
                 self.ped["kept_off"] = self.ped.get("kept_off", 0) + 1
@@ -4347,6 +4424,13 @@ class Run:
             # Whatever produced it: nothing that brings the body closer to a
             # person within GUARD_X goes out (see person_guard).
             cmd = self.person_guard(cmd, (x, y, yaw), tracks, live.static_at)
+            if self.guard_since is None:
+                self.only_way.pop("guard", None)
+            if (self.guard_gave_up and self.robot.now() - self.guard_since
+                    <= GUARD_GIVE_UP_S + ONLY_WAY_S
+                    and self.only_way_here("guard", floor, live.points, (x, y, yaw),
+                                           waypoints[-1], tracks)):
+                self.guard_gave_up = False           # the only way on: stand and ask on
             if self.guard_gave_up:
                 why = (f"a person within {GUARD_X:.2f} m of the body for "
                        f"{GUARD_GIVE_UP_S:.0f} s, asking, at ({x:.1f}, {y:.1f})")
@@ -5054,6 +5138,7 @@ def main():
                 continue
             print(f"  leg {k + 1}/{len(legs)}: floor {floor}, {len(waypoints)} checkpoints "
                   f"-> {'the ' + via if via else name}")
+            run.trip_rest = stops[stop:]          # what a reroute would plan: see ONLY_WAY_S
             ok, ticks = run.follow(waypoints, floor, announcements,
                                    goal_r=LIFT_GOAL_R if via == "lift" else GOAL_R,
                                    to_lift=via == "lift")
@@ -5066,7 +5151,7 @@ def main():
                 here = run.robot.get_pose()[:2]
                 try:
                     _, rest, rest_faces = plan_stops(router, stops[stop:], start=(floor, here))
-                except NoAccessibleRoute as refusal:
+                except (NoAccessibleRoute, NoRoute) as refusal:
                     run.say("I cannot find another way. Stopping here.")
                     print(f"  leg {k + 1}: blocked at ({spot[0]:.1f}, {spot[1]:.1f}) and no "
                           f"other way: {refusal}")
