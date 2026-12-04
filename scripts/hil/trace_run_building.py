@@ -11,6 +11,9 @@ pose did not move.
 And a BOARD line on every tick the guard changes the plan's command
 (Run.respect_board): the phase (side, turn, gave up), what the plan asked, what
 went to the board, and the guard's free distances.
+
+And a [tracks] line every TRACK_LOG_S (Run.log_tracks): the tracks near the
+dog, how long each has been still, and what the person guard makes of it.
 """
 import math
 import sys
@@ -143,6 +146,7 @@ def take_answer(self, floor, n, pose, destination):
 
 
 rb.Run.take_answer = take_answer
+rb.LOG_TRACKS = True    # [tracks] lines every TRACK_LOG_S: Track.still of each track near the dog
 # main() of the module imported above, not runpy's fresh copy of it: in that
 # copy Run is another class, and the patch above would not reach it.
 sys.argv = ["run_building"] + sys.argv[1:]

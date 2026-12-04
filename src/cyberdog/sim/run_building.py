@@ -318,6 +318,15 @@ GUARD_GIVE_UP_S = BLOCKED_S + ASK_S   # s held before finding another way
 GUARD_RELEASE_S = 1.0     # s without a cut that ends a hold
 GUARD_MEMORY_S = 2.0      # s a person stays "there" for the board's returns
 GUARD_LOG_S = 1.0         # s between log lines while holding
+# With CYBERDOG_TRACE, every TRACK_LOG_S the tracks within TRACK_LOG_M of the
+# body, as person_guard sees them: how long each has been still (Track.still)
+# and whether it counts as a person walking, a sticky held one, or neither.
+# Whether a held track had aged out of GUARD_STILL_S was guessed, never logged
+# (HIL O biology r1, HIL S chemistry r1); go2_world's `people:` lines in
+# world.log say where everybody really was.
+TRACK_LOG_S = 1.0         # s
+TRACK_LOG_M = 3.0         # m, track centroid to the body box
+LOG_TRACKS = False        # ...or without it: scripts/hil/trace_run_building.py (TRACE=1)
 # The board measures free distance from its own body box, wider than the
 # guard's (go2_board lidar.py BODY_HALF_W 0.20) and over |y| < 0.30 ahead.
 BOARD_BODY_HALF_W = 0.20
@@ -2708,6 +2717,7 @@ class Run:
         self.guard_held = None    # (x, y): the person the current hold is for (GUARD_STICKY_R)
         self.guard_gave_up = False
         self.guard_gave_up_on = None  # guard_since of the hold whose give-up was logged
+        self.tracks_logged = None  # the last [tracks] line (TRACK_LOG_S)
 
     def person_guard(self, cmd, pose, tracks, static_at=None):
         """The last word on the command before the handle: see GUARD_X.
@@ -2734,9 +2744,14 @@ class Run:
         moving = [t for t in people
                   if getattr(t, "still", 0) * getattr(t, "dt", 0.0) <= GUARD_STILL_S]
         things = [(t.x, t.y, GUARD_PERSON_R) for t in moving]
-        sticky = [] if held is None else [
-            (t.x, t.y, GUARD_PERSON_R) for t in people
+        kept = [] if held is None else [
+            t for t in people
             if t not in moving and math.hypot(t.x - held[0], t.y - held[1]) < GUARD_STICKY_R]
+        sticky = [(t.x, t.y, GUARD_PERSON_R) for t in kept]
+        if (LOG_TRACKS or os.environ.get("CYBERDOG_TRACE")) and (
+                self.tracks_logged is None or now - self.tracks_logged >= TRACK_LOG_S):
+            self.tracks_logged = now
+            self.log_tracks(now, pose, tracks, people, moving, kept, held)
         near = [th for th in things if body_gap(th[0], th[1], pose, th[2]) < GUARD_X]
         if near:
             th = min(near, key=lambda q: body_gap(q[0], q[1], pose, q[2]))
@@ -2792,6 +2807,30 @@ class Run:
                     print(f"    t={now:6.1f}s  PERSON GUARD gives up after {held:.1f} s")
                 self.guard_gave_up = True
         return out
+
+    @staticmethod
+    def log_tracks(now, pose, tracks, people, moving, kept, held):
+        """One [tracks] line: see TRACK_LOG_S. Each track within TRACK_LOG_M:
+        centroid, gap to the body box, r, far (Track.far), still (s since it
+        last moved) and what the guard makes of it -- walking (a person,
+        moving within GUARD_STILL_S), sticky (aged out but kept for the hold,
+        GUARD_STICKY_R), aged (a person, still past GUARD_STILL_S), or not a
+        person (too short a walk, the wrong size, or on the map)."""
+        x, y, yaw = pose
+        near = sorted(((body_gap(t.x, t.y, pose), t) for t in tracks),
+                      key=lambda q: q[0])
+        parts = []
+        for gap, t in near:
+            if gap >= TRACK_LOG_M:
+                break
+            what = ("walking" if t in moving else "sticky" if t in kept
+                    else "aged" if t in people else "not a person")
+            parts.append(f"({t.x:.2f}, {t.y:.2f}) gap {gap:.2f} r{t.r:.2f}"
+                         f" far{getattr(t, 'far', 0.0):.1f}"
+                         f" still {getattr(t, 'still', 0) * getattr(t, 'dt', 0.0):.1f}s {what}")
+        print(f"    [tracks] t={now:6.1f}s dog ({x:.2f}, {y:.2f}, {math.degrees(yaw):.0f} deg)"
+              + ("" if held is None else f" held ({held[0]:.2f}, {held[1]:.2f})")
+              + ": " + (" | ".join(parts) or "none"))
 
     @staticmethod
     def nose_closing(live, pose, cmd, dt=0.1):
