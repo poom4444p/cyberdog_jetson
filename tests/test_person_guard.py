@@ -282,3 +282,34 @@ def test_track_still_counts_ticks_since_it_last_moved():
     for _ in range(WINDOW + 5):
         t.observe(x, 0.0, 0.2)
     assert not t.moving and t.still > 0
+
+
+def test_tracks_are_logged_with_how_long_they_have_been_still(monkeypatch, capsys):
+    # HIL O biology r1, HIL S chemistry r1: whether a held track had aged out
+    # of GUARD_STILL_S was guessed from the timing, never logged.
+    run, _ = stub()
+    run.log_tracks = rb.Run.log_tracks
+    monkeypatch.delenv("CYBERDOG_TRACE", raising=False)
+    run.person_guard((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), [person(1.0, 0.0)])
+    assert "[tracks]" not in capsys.readouterr().out                # only with TRACE
+    monkeypatch.setenv("CYBERDOG_TRACE", "1")
+    ticks = int(rb.GUARD_STILL_S / 0.05)
+    tracks = [person(0.56, 0.15, still=ticks - 10), person(1.5, 0.0, far=0.5),
+              person(9.0, 0.0)]
+    run.person_guard((0.3, 0.0, 0.0), (0.0, 0.0, 0.0), tracks)       # holds for the first
+    out = capsys.readouterr().out
+    assert "[tracks] t=   0.0s dog (0.00, 0.00, 0 deg):" in out
+    assert "(0.56, 0.15) gap 0.21 r0.25 far3.0 still 19.5s walking" in out
+    assert "(1.50, 0.00) gap 1.15 r0.25 far0.5 still 0.0s not a person" in out
+    assert "(9.00, 0.00)" not in out                                 # past TRACK_LOG_M
+    run.robot.t = 0.5                                                # inside TRACK_LOG_S
+    run.person_guard((0.3, 0.0, 0.0), (0.0, 0.0, 0.0), [person(0.56, 0.15, still=ticks + 10)])
+    assert "[tracks]" not in capsys.readouterr().out
+    run.robot.t = 1.0
+    run.person_guard((0.3, 0.0, 0.0), (0.0, 0.0, 0.0), [person(0.56, 0.15, still=ticks + 20)])
+    out = capsys.readouterr().out
+    assert "held (0.56, 0.15)" in out and "still 21.0s sticky" in out
+    run.guard_reset()
+    run.robot.t = 2.0
+    run.person_guard((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), [person(0.56, 0.15, still=ticks + 40)])
+    assert "still 22.0s aged" in capsys.readouterr().out
