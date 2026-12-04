@@ -333,3 +333,40 @@ def test_held_by_the_person_guard_does_not_use_up_the_board_s_time():
         run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))
         run.guard_cut = t                                   # the person guard cut this tick
     assert not run.board_gave_up
+
+
+def test_held_on_the_board_s_clock_does_not_flip_or_give_up():
+    # HIL S chemistry r1 (121804): the guard reads the clock after
+    # respect_board in the same tick, so its cut is a little later than
+    # board_tick, never equal. Compared with ==, all 15 s held counted, and the
+    # turn flipped ("Trying the other way") into the side person 8 stood on.
+    run, said = stub(open_(front=0.1, left=0.3, right=0.2))
+    run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))
+    t = 0.0
+    while t < rb.BOARD_GIVE_UP_S + 5:
+        t += 0.1
+        run.robot.t = t
+        run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))
+        run.guard_cut = t + 3e-4                            # the guard's own now(), later
+    assert not run.board_gave_up and not run.board_flipped
+    assert not any("other way" in s for s in said)
+
+
+def test_time_after_the_guard_lets_go_counts_again():
+    # Only ticks the guard cut are taken off: once it lets go, the board's
+    # clock runs, and a turn that opens nothing still flips and gives up.
+    run, said = stub(open_(front=0.1, left=0.3, right=0.2))
+    run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))
+    t = 0.0
+    while t < 10.0:                                         # held 10 s
+        t += 0.1
+        run.robot.t = t
+        run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))
+        run.guard_cut = t + 3e-4
+    assert not run.board_flipped
+    while t < 10.0 + rb.BOARD_GIVE_UP_S + 1 and not run.board_gave_up:
+        t += 0.1
+        run.robot.t = t
+        run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))     # the guard lets go: no cut
+    assert run.board_flipped and run.board_gave_up
+    assert t > 10.0 + rb.BOARD_GIVE_UP_S - 0.5

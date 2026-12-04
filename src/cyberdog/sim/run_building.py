@@ -2519,9 +2519,14 @@ class Run:
             self.board_swept += step
             self.board_leg += step
             self.board_yaw = yaw
-            # Held by the person guard (last tick): not time spent turning.
-            last = self.board_tick
-            if last is not None and getattr(self, "guard_cut", None) == last:
+            # Held by the person guard (last tick): not time spent turning. The
+            # guard runs after this in the same tick and reads its own clock, so
+            # its cut is at or after `last`, never equal to it on the board's
+            # clock: compared with ==, every second held counted, and the turn
+            # flipped at BOARD_GIVE_UP_S / 2 into the side somebody stood on
+            # (HIL S chemistry r1, 121804, 0.54 m).
+            last, cut = self.board_tick, getattr(self, "guard_cut", None)
+            if last is not None and cut is not None and cut >= last:
                 self.board_since += now - last
             self.board_tick = now
             heading = yaw + w / K_W                          # where the plan wants to face
