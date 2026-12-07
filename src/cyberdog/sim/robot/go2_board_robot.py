@@ -621,6 +621,16 @@ class BoardTwinRobot(MujocoRobot):
         return {k: (math.inf if lid.get(k) is None else lid[k])
                 for k in ("front", "back", "left", "right")}
 
+    def odom_pose(self):
+        """The board's own pose on the map, before map_fix, or None without a
+        fresh one. Smooth from tick to tick, where the corrected pose jumps by
+        map_fix's corrections (HIL X chemistry r1: median 0.22 m, 2225 resets):
+        what Run.hold_spot holds a spot by for the seconds a turn lasts."""
+        try:
+            return self.board.get_pose()
+        except BoardNotReady:
+            return None
+
     def get_scan(self):
         """The board's newest Mid-360 cloud in the map frame, (N, 3).
 

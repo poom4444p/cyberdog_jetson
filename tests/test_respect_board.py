@@ -26,6 +26,8 @@ def stub(free):
                                 board_swept=0.0, board_yaw=None, board_leg=0.0, board_plan_to=None, board_tick=None,
                                 say=said.append)
     run.respect_board = rb.Run.respect_board.__get__(run)
+    run.hold_spot = rb.Run.hold_spot.__get__(run)
+    run.hold_pose = rb.Run.hold_pose.__get__(run)
     return run, said
 
 
@@ -370,3 +372,107 @@ def test_time_after_the_guard_lets_go_counts_again():
         run.respect_board((0.4, 0.0, 0.0), (0, 0, 0.0))     # the guard lets go: no cut
     assert run.board_flipped and run.board_gave_up
     assert t > 10.0 + rb.BOARD_GIVE_UP_S - 0.5
+
+
+# Turning on the spot, go2_flat_v5 creeps off it (see BOARD_HOLD_DEAD). HIL W
+# chemistry r2 (115645): the board turn began at (42.42, 8.76) facing -2.79 rad,
+# the cartons ahead; asked (0, 0, +-0.4) only, the body crept 0.41 m forward in
+# 30 s and touched them.
+SPOT, H0 = (42.42, 8.76), -2.79
+
+
+def turning_at_the_cartons():
+    run, said = stub(open_(front=0.21, left=0.36, right=0.51))
+    out = run.respect_board((0.2, 0.0, 0.4), (*SPOT, H0))
+    assert out == (0.0, 0.0, rb.BOARD_TURN_W) and run.board_turning == 1.0
+    return run
+
+
+def world(cmd, yaw):
+    """A body-frame (vx, vy) in the world frame."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    return cmd[0] * c - cmd[1] * s, cmd[0] * s + cmd[1] * c
+
+
+def test_crept_forward_while_turning_is_pulled_back_to_the_spot():
+    run = turning_at_the_cartons()
+    run.robot.t, yaw = 10.0, H0 + 0.2
+    crept = (SPOT[0] + 0.10 * math.cos(yaw), SPOT[1] + 0.10 * math.sin(yaw))   # 0.10 m on, nose first
+    vx, vy, w = run.respect_board((0.2, 0.0, 0.4), (*crept, yaw))
+    assert w == rb.BOARD_TURN_W                                  # still turning the same way
+    assert vx == -rb.BOARD_HOLD_V and abs(vy) < 1e-9             # straight back to the spot, slowly
+
+
+def test_the_pull_is_always_towards_the_spot_never_further_back():
+    # Off the spot every way round, at any heading -- behind the line it
+    # stopped on (towards the person on the handle) too: the pull goes to the
+    # spot, so it never takes the dog further back than where it stopped.
+    for i in range(16):
+        for off in (0.05, 0.2, 0.6):
+            run = turning_at_the_cartons()                       # a fresh turn: no sweep used up
+            a, yaw = 2 * math.pi * i / 16, H0 + 0.1 * (i % 3)
+            at = (SPOT[0] + off * math.cos(a), SPOT[1] + off * math.sin(a))
+            run.robot.t = 1.0
+            vx, vy, _ = run.respect_board((0.2, 0.0, 0.4), (*at, yaw))
+            gx, gy = world((vx, vy), yaw)
+            to = (SPOT[0] - at[0], SPOT[1] - at[1])
+            assert math.hypot(gx, gy) <= rb.BOARD_HOLD_V + 1e-9
+            assert abs(gx * to[1] - gy * to[0]) < 1e-9 and gx * to[0] + gy * to[1] > 0.0
+
+
+def test_behind_where_it_stopped_the_pull_is_forwards():
+    run = turning_at_the_cartons()
+    run.robot.t = 5.0
+    back = (SPOT[0] - 0.08 * math.cos(H0), SPOT[1] - 0.08 * math.sin(H0))   # crept towards the person
+    vx, vy, _ = run.respect_board((0.2, 0.0, 0.4), (*back, H0))
+    assert vx > 0.0 and abs(vy) < 1e-9
+
+
+def test_within_the_map_fix_s_shake_it_only_turns():
+    run = turning_at_the_cartons()
+    run.robot.t = 2.0
+    near = (SPOT[0] + 0.02, SPOT[1] - 0.015)                     # 0.025 m: under BOARD_HOLD_DEAD
+    assert run.respect_board((0.2, 0.0, 0.4), (*near, H0 + 0.1)) == (0.0, 0.0, rb.BOARD_TURN_W)
+
+
+def test_the_spot_is_kept_when_the_turn_changes_direction():
+    run, said = stub(open_(front=0.2, left=0.3, right=0.3))
+    run.respect_board((0.3, 0.0, 0.0), (*SPOT, H0))              # the roomier way: left
+    run.robot.t = rb.BOARD_GIVE_UP_S / 2 + 0.1                   # half the time: the other way
+    vx, vy, w = run.respect_board((0.3, 0.0, 0.0), (SPOT[0] + 0.1 * math.cos(H0),
+                                                    SPOT[1] + 0.1 * math.sin(H0), H0))
+    assert w == -rb.BOARD_TURN_W and "Trying the other way." in said
+    assert run.board_spot[:2] == SPOT and vx == -rb.BOARD_HOLD_V
+
+
+# On go2_board the spot is held by the board's odometry, not the map-fixed pose:
+# at the cartons (HIL X chemistry r1) the fixed pose jumped ~0.25 m tick to tick.
+def turning_with_odometry():
+    run, said = stub(open_(front=0.21, left=0.36, right=0.51))
+    run.robot.odom = (21.40, -0.62, H0 + 0.15)                  # its own frame: not the map's
+    run.robot.odom_pose = lambda: run.robot.odom
+    assert run.respect_board((0.2, 0.0, 0.4), (*SPOT, H0))[:2] == (0.0, 0.0)
+    assert run.board_spot == (21.40, -0.62, H0 + 0.15, True)
+    return run
+
+
+def test_a_map_fix_jump_is_not_a_creep_to_pull_back():
+    run = turning_with_odometry()
+    run.robot.t = 3.0
+    jumped = (SPOT[0] + 0.25, SPOT[1] - 0.1)                     # the fix moved, the dog did not
+    assert run.respect_board((0.2, 0.0, 0.4), (*jumped, H0 + 0.3)) == (0.0, 0.0, rb.BOARD_TURN_W)
+
+
+def test_a_creep_the_odometry_sees_is_pulled_back():
+    run = turning_with_odometry()
+    run.robot.t, yaw = 5.0, H0 + 0.15
+    run.robot.odom = (21.40 + 0.1 * math.cos(yaw), -0.62 + 0.1 * math.sin(yaw), yaw)   # 0.10 m on, nose first
+    vx, vy, w = run.respect_board((0.2, 0.0, 0.4), (*SPOT, H0))  # the fixed pose says: still there
+    assert w == rb.BOARD_TURN_W and abs(vx + rb.BOARD_HOLD_V) < 1e-9 and abs(vy) < 1e-9
+
+
+def test_no_odometry_this_tick_no_pull():
+    run = turning_with_odometry()
+    run.robot.t, run.robot.odom = 5.0, None
+    far = (SPOT[0] + 0.3, SPOT[1])
+    assert run.respect_board((0.2, 0.0, 0.4), (*far, H0)) == (0.0, 0.0, rb.BOARD_TURN_W)
