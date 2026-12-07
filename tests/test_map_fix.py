@@ -147,11 +147,46 @@ def test_a_corridor_end_puts_back_drift_past_the_old_bound():
 
 
 def test_past_the_bound_it_still_lets_go():
-    # 1.8 m of drift: C has followed it to -1.4 and the next scan would take
-    # it past MAX_M. Lost, not trusted: back to the board's own pose.
+    # 1.8 m of drift: C has followed it to -1.4 and every scan would take it
+    # past MAX_M. Lost, not trusted: after LOST_SCANS of it, back to the
+    # board's own pose.
+    from cyberdog.sim.sensing.map_fix import LOST_SCANS
     f, mf, dog = corridor(), MapFix(), (3.5, 2.5)
     seen = off(wall_scan(dog), dog, 1.8, 0.0, 0.0)
     mf.use(f)
     mf.corr[id(f)] = mf.carry = (-1.4, 0.0, 0.0)
+    for _ in range(LOST_SCANS - 1):
+        mf.refine(mf.points(seen), dog)
+    assert mf.resets == 0 and mf.corr[id(f)] == (-1.4, 0.0, 0.0)    # refused, kept
     mf.refine(mf.points(seen), dog)
     assert mf.resets == 1 and mf.carry is None and id(f) not in mf.corr
+
+
+def test_one_scan_past_the_bound_does_not_throw_the_correction_away():
+    # HIL X chemistry r1: C near MAX_RAD after long turns on the spot; reset on
+    # every scan past it, the pose flipped 0.22 m / 9 deg between the corrected
+    # and the board's own every scan (2225 resets) and the dog stood 146 s.
+    from cyberdog.sim.sensing.map_fix import MAX_RAD
+    f, mf, dog = corridor(), MapFix(), (8.0, 2.5)
+    truth = wall_scan(dog)
+    th = MAX_RAD - math.radians(0.5)                       # turned about the dog, not the origin
+    c0, s0 = math.cos(th), math.sin(th)
+    kept = (dog[0] - (c0 * dog[0] - s0 * dog[1]), dog[1] - (s0 * dog[0] + c0 * dog[1]), th)
+    mf.use(f)
+    mf.corr[id(f)] = mf.carry = kept
+    def board(q):
+        """The board-frame scan that the correction `kept` puts at q."""
+        c, s_ = math.cos(-kept[2]), math.sin(-kept[2])
+        x, y = q[:, 0] - kept[0], q[:, 1] - kept[1]
+        b = q.copy()
+        b[:, 0], b[:, 1] = c * x - s_ * y, s_ * x + c * y
+        return b
+    inside = board(truth)                                    # kept is right: nothing to change
+    past = board(off(truth, dog, 0.0, 0.0, -math.radians(2.5)))   # the fit wants 2.5 deg more: past it
+    poses = []
+    for k in range(6):                       # past it, then one inside it, in turn
+        mf.refine(mf.points(past if k % 2 == 0 else inside), dog)
+        poses.append(mf.pose(8.0, 2.5, 0.0))
+    assert mf.resets == 0 and mf.refused == 3
+    assert max(abs(p[2] - poses[0][2]) for p in poses) < math.radians(1.0)  # no 9-12 deg flips
+    assert max(math.dist(p[:2], poses[0][:2]) for p in poses) < 0.05

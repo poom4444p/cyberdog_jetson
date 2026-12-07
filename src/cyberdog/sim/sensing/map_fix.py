@@ -48,6 +48,14 @@ MAX_POINTS = 4000     # subsampled to this, for the J4012
 ITERS = 4             # Gauss-Newton steps a scan
 STEP_M, STEP_RAD = 0.10, math.radians(3.0)   # the most one step moves
 MAX_M, MAX_RAD = 1.5, math.radians(12.0)     # the most C may ever be: past it, reset
+# ...but only once a refinement has gone past it this many scans in a row: one
+# past it is refused, and C stays as it was. Reset on the first, the pose
+# jumped between the corrected and the board's own every scan, 0.22 m and 9 deg
+# apart, when C sat near MAX_RAD after long turns on the spot at the floor-3
+# cartons (HIL X chemistry r1: 2225 resets in 7706 scans). The plan, given a
+# different pose each tick, asked a different thing each tick, and the dog
+# stood 146 s where it was. Still lost past it for a second: back to the board's.
+LOST_SCANS = 10
 HUBER = 0.10          # m off a face past which a return counts for less (Huber)
 
 
@@ -60,6 +68,8 @@ class MapFix:
         self.carry = None     # the last C accepted, on any floor: a new floor starts from it
         self._grad = {}
         self.n = self.used = self.resets = 0
+        self.over = 0         # refinements past the bound in a row (LOST_SCANS)
+        self.refused = 0      # refinements past it that were refused, C kept
         self.size = []        # |t|, |th| after each refinement, for the summary
 
     def use(self, field):
@@ -163,10 +173,16 @@ class MapFix:
         at_dog = (math.cos(nth) * cx - math.sin(nth) * cy + ntx - cx,
                   math.sin(nth) * cx + math.cos(nth) * cy + nty - cy)
         if math.hypot(*at_dog) > MAX_M or abs(nth) > MAX_RAD:
+            self.over += 1
+            if self.over < LOST_SCANS:
+                self.refused += 1                   # once: refused, C as it was
+                return p
+            self.over = 0
             self.corr.pop(id(self.field), None)     # lost: start again from the board's
             self.carry = None
             self.resets += 1
             return p
+        self.over = 0
         self.used += 1
         self.corr[id(self.field)] = self.carry = (ntx, nty, nth)
         self.size.append((math.hypot(*at_dog), abs(nth)))
@@ -179,7 +195,8 @@ class MapFix:
         if not self.size:
             return f"map fix: {self.n} scans, none aligned"
         a = np.array(self.size)
-        return (f"map fix: {self.used} of {self.n} scans aligned to the map, {self.resets} resets; "
+        return (f"map fix: {self.used} of {self.n} scans aligned to the map, {self.resets} resets "
+                f"({self.refused} refused past the bound); "
                 f"correction at the dog median {np.median(a[:, 0]):.2f} m, max {a[:, 0].max():.2f} m; "
                 f"yaw median {math.degrees(np.median(a[:, 1])):.2f} deg, "
                 f"max {math.degrees(a[:, 1].max()):.2f} deg")

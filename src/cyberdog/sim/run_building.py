@@ -397,6 +397,18 @@ BOARD_PLAN_W = 0.3         # rad/s the plan asks, above which its way is the way
 # on the way back, 1.4 s short of facing the way on. So the turn follows the
 # plan once it has asked the other way this many ticks in a row (20 Hz).
 BOARD_PLAN_TICKS = 3
+# Turning on the spot, go2_flat_v5 does not stay on the spot: asked (0, 0, +-0.4)
+# on a flat floor it creeps 1.4-2.5 cm/s forward and ~1.5 cm/s right (up to
+# 0.27 m off the spot in 30 s, 0.22 m of it back towards the person; standing
+# still it stays within 3 mm). Facing the floor-3 cartons or a floor-2 wall with
+# the front closed, the heading barely moves, the creep adds up (0.33-0.76 m),
+# and the turning body touched them in all four board-guard fails of HIL V+W.
+# So while the board turn lasts, the dog holds the spot where it began: a pull
+# back to it, never past it, BOARD_HOLD_V at most. Held that way in the same
+# sim it stayed within 0.05-0.07 m of the spot, either way, and still turned.
+BOARD_HOLD_DEAD = 0.03     # m off the spot before pulling back (the map fix shakes ~0.01)
+BOARD_HOLD_K = 1.0         # 1/s: m/s asked per m off the spot
+BOARD_HOLD_V = 0.05        # m/s at most, slow enough for the hand on the handle
 LOOKAHEAD = 3.0           # metres of the route ahead tested for obstructions
 BLOCKED_TICKS = 5         # consecutive ticks with no clear goal before believing it
 # ...and with the committed side gone before changing sides. One stray Mid-360
@@ -1774,6 +1786,7 @@ class Run:
         self.board_swept, self.board_yaw = 0.0, None   # rad turned since the turn began, last yaw
         self.board_leg = 0.0      # rad turned since the turn last changed direction
         self.board_plan_to = None # the heading the plan wanted when the turn took its way
+        self.board_spot = None    # (x, y, yaw, odom) where the board turn began (hold_pose)
         self.board_tick = None    # respect_board's last tick while turning (person-guard pause)
         self.guard_reset()
         self.vlm_worker = None    # the call still running, dropped answer or not
@@ -2430,7 +2443,10 @@ class Run:
         can disagree with it by a few centimetres: walking past a trolley it
         judged 0.33 m clear, the guard saw a corner inside its 0.30 m band and
         the dog stood there pushing for five minutes. So:
-          - never backwards: the person on the handle is right behind;
+          - never backwards past where the dog stopped: the person on the
+            handle is right behind. While turning on the spot, the dog is
+            pulled back to the spot the turn began on (hold_spot): the policy
+            creeps off it, and that is not a step backwards, it undoes one;
           - pushed against the guard (front under BOARD_NEAR_M, asking to go
             forward) while the plan is turning (over BOARD_PLAN_W): stop, and
             turn slowly the plan's way, saying so, until the front opens
@@ -2489,6 +2505,7 @@ class Run:
             self.board_against, self.board_tick = 0, None
             self.board_swept, self.board_leg, self.board_yaw = 0.0, 0.0, yaw
             self.board_plan_to = yaw + w / K_W
+            self.board_spot = self.hold_pose((x, y, yaw))
             self.say(prefix + "Turning " + ("left" if sign > 0 else "right") + " to find the way.")
 
         side = self.board_side
@@ -2578,8 +2595,41 @@ class Run:
                                 f"{math.degrees(self.board_swept):.0f} deg did not open it")
                 self.board_gave_up = True
                 return (0.0, 0.0, 0.0)
-            return (0.0, 0.0, BOARD_TURN_W * self.board_turning)
+            return (*self.hold_spot((x, y, yaw)), BOARD_TURN_W * self.board_turning)
         return (vx, vy, w)
+
+    def hold_pose(self, pose):
+        """(x, y, yaw, odom) to hold a spot by: the board's odometry when the
+        robot has it (odom True), else the brain's pose. The corrected pose
+        jumps with each map fix -- 0.25 m tick to tick at the floor-3 cartons
+        (HIL X chemistry r1), and held by it the dog was pulled after the
+        jumps on 85-99 % of its turn ticks, towards the person among them.
+        Odometry drifts, but by centimetres over the seconds a turn lasts."""
+        odom = getattr(self.robot, "odom_pose", None)
+        if odom is not None:
+            p = odom()
+            return None if p is None else (*p, True)
+        return (*pose, False)
+
+    def hold_spot(self, pose):
+        """(vx, vy) in the body frame pulling the dog back to board_spot while
+        it turns on the spot: towards the spot only, so never further back
+        than where it stopped, BOARD_HOLD_V at most, nothing within
+        BOARD_HOLD_DEAD of it, nothing when the spot and the pose now are not
+        from the same source (hold_pose). See BOARD_HOLD_DEAD for why."""
+        spot = getattr(self, "board_spot", None)
+        now = self.hold_pose(pose)
+        if spot is None or now is None or now[3] != spot[3]:
+            return 0.0, 0.0
+        x, y, yaw = now[:3]
+        ex, ey = x - spot[0], y - spot[1]
+        off = math.hypot(ex, ey)
+        if off <= BOARD_HOLD_DEAD:
+            return 0.0, 0.0
+        k = min(BOARD_HOLD_V, BOARD_HOLD_K * off) / off
+        gx, gy = -ex * k, -ey * k                            # world frame, at the spot
+        c, s = math.cos(yaw), math.sin(yaw)
+        return gx * c + gy * s, -gx * s + gy * c
 
     def handler_at(self):
         """Where the person on the handle is: straight behind, along the heading."""
