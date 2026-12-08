@@ -84,10 +84,21 @@ TURN_SIDE = 0.80                # m, the user's centre to the dog's, across, onc
 TURN_BACK = 0.10                # m the dog ends nearer the doors than its user
 DOG_HALF_W = 0.155              # m, the trunk's half width
 END_WALL = 0.30                 # m, the trunk's side to the right wall once turned
-OUT_CLEAR = 0.15                # m the user's shoulder is west of the car before the dog turns
+OUT_CLEAR = 0.30                # m the user's shoulder is west of the car before the dog turns
+                                # (0.15 left them "not clear" when the board stopped short, HIL 12-08)
 OUT_MAX = 2.5                   # m walked straight out at most, waiting for that
 BOARD_XY = (CAR[1] - BOARD_FRONT - DOG_HALF_L, CAR[3] - USER_WALL - USER_R)
 USER_XY = (BOARD_XY[0] - HANDLE_L, BOARD_XY[1])
+# Lined up outside first: the car leaves ~0.33 m for each of wall-user,
+# user-dog and dog-wall, so the user must stand within ~0.1 m of USER_XY. From
+# the waiting point on the centre line the dog walked in on a slant, its user
+# followed that line and stood 0.2 m right of the plan, and the turn round
+# them was squeezed against the right wall (HIL smoke 12-08: 2-12 s with the
+# dog's flank on them). So it steps onto the boarding line PRE_BACK short of
+# the open face, turns to face straight in there -- clear of the shaft's west
+# returns -- and walks in along it, its user following straight behind.
+PRE_BACK = 0.40                 # m short of the open face
+PRE_XY = (CAR[0] - PRE_BACK, BOARD_XY[1])
 
 
 def in_car(xy, r=0.0):
