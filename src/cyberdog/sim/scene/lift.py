@@ -62,6 +62,44 @@ assert not (_x0 <= WAIT_XY[0] <= _x1 and _y0 <= WAIT_XY[1] <= _y1), \
     f"the lift waiting point {WAIT_XY} is inside the car {CAR}"
 
 
+# Boarding with the person on the handle. The car is 1.8 m wide; a dog that
+# pivots on the spot with them 1.1 m behind on a rigid handle swings them
+# round a 1.35 m circle, into the car's side walls every time (HIL baseline
+# 12-08: every floor-2/3 route, ~2.5 s against lift_s), and stopping on the
+# car's centre line left them standing in the open face while the car moved.
+# So the team boards the way guide-dog users turn in a lift: the dog walks in
+# on a line left of the centre (as it enters) and stops BOARD_FRONT short of
+# the back wall, so its user stands wholly inside the car, USER_WALL off the
+# left wall; the user turns to their right on the spot, keeping hold of the
+# handle, and the dog walks round in front of them -- a quarter of an oval --
+# and ends beside them, on their left, facing the doors. Nobody is swung.
+BOARD_FRONT = 0.40              # m, the dog's nose to the back wall when it stops
+DOG_HALF_L = 0.35               # m, trunk centre to nose (crowd.DOG_R)
+HANDLE_L = 1.1                  # m, the dog's centre to its user's (run_building.HANDLER_BEHIND)
+USER_R = 0.25                   # m, half the user's shoulder width (run_building.HANDLER_R)
+USER_WALL = 0.35                # m, the user's shoulder to the left wall
+TURN_SIDE = 0.70                # m, the user's centre to the dog's, across, once turned
+TURN_BACK = 0.10                # m the dog ends nearer the doors than its user
+BOARD_XY = (CAR[1] - BOARD_FRONT - DOG_HALF_L, CAR[3] - USER_WALL - USER_R)
+USER_XY = (BOARD_XY[0] - HANDLE_L, BOARD_XY[1])
+TURNED_XY = (USER_XY[0] + TURN_BACK, USER_XY[1] - TURN_SIDE)
+
+
+def turn_path(n=24):
+    """[(x, y, yaw)] from BOARD_XY facing in (east) to TURNED_XY facing the
+    doors (west): a quarter of an oval round the front of the user, clockwise,
+    the dog's heading along it."""
+    import math
+    cx, cy = TURNED_XY[0], BOARD_XY[1]
+    a, b = BOARD_XY[0] - TURNED_XY[0], BOARD_XY[1] - TURNED_XY[1]
+    out = []
+    for k in range(n + 1):
+        phi = -math.pi / 2 * k / n
+        out.append((cx + a * math.cos(phi), cy + b * math.sin(phi),
+                    math.atan2(-b * math.cos(phi), a * math.sin(phi))))
+    return out
+
+
 def in_doorway(xy):
     """Is this point in the car, or in the mouth of the shaft outside it?
 

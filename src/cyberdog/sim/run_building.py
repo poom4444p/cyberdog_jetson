@@ -84,6 +84,8 @@ GONE_S = 1.0              # seconds with nothing in sight before what was there 
 WAIT_S = 1.5              # held at the lift doors, and while auto-confirming
 ANNOUNCE_R = 2.5          # metres out that a checkpoint's line is spoken
 STEP_V = 0.4              # m/s in and out of the car -- slower than corridor pace
+LIFT_TURN_V = 0.2         # m/s round the user in the car (lift.turn_path): a walk
+                          # they can turn on the spot with, holding the handle
 # Out of the lift with the way on round a corner. The dog leaves the car facing
 # out, its user behind it in the car; turning the corner while walking, the turn
 # would swing them into the car, so it was eased into walking on: out of the
@@ -4662,6 +4664,10 @@ class Run:
                              yaw0 + dyaw * t, z=z)
             self.step_crowd()
             self.frame()
+        self.settle(to_xy, yaw, z)
+
+    def settle(self, to_xy, yaw, z):
+        """Walk on to (to_xy, yaw) after a scripted line, for a while (see below)."""
         # Then get there. The twin is put on each point and already is; a board
         # walks after the moving point at its own limits, and the line ran out
         # with it 1.2 m and 1.3 rad short of the floor-3 lift's waiting spot --
@@ -4686,6 +4692,20 @@ class Run:
             self.robot.place(to_xy, yaw, z=z)
             self.step_crowd()
             self.frame()
+
+    def walk_path(self, path, z, speed=None):
+        """Walk [(x, y, yaw)] in order, scripted, at `speed` (LIFT_TURN_V),
+        then settle on the last pose. Inside the car: see lift.turn_path."""
+        speed = speed or LIFT_TURN_V
+        for (x0, y0, _), (x1, y1, yaw1) in zip(path, path[1:]):
+            ticks = max(int(math.dist((x0, y0), (x1, y1)) / (speed * self.robot.CONTROL_DT)), 1)
+            for _ in range(ticks):
+                self.handle_wait()
+                self.robot.place((x1, y1), yaw1, z=z)
+                self.step_crowd()
+                self.frame()
+        x, y, yaw = path[-1]
+        self.settle((x, y), yaw, z)
 
     def pivot(self, from_yaw, to_yaw, z, seconds=1.0):
         """Turn on the spot, scripted, inside the car."""
@@ -4732,10 +4752,19 @@ class Run:
         # face. Turn first, walk second: rolling the two together -- gliding to
         # the car while the yaw caught up -- walked the dog in sideways, which
         # is not a thing a dog does and looked exactly as wrong as it was.
-        self.face(lift.LIFT_XY)
-        self.glide(lift.LIFT_XY, 0.0, z_from)
-        self.pivot(self.robot.get_pose()[2], math.pi, z_from)
-        # Facing the doors, in the car, waiting to go: that is the shot.
+        # In left of the centre line and deep enough that the person on the
+        # handle is wholly inside the car, then round in front of them to face
+        # the doors at their left, while they turn on the spot: a pivot here
+        # swings them into the car's walls. See lift.BOARD_XY.
+        self.face(lift.BOARD_XY)
+        self.glide(lift.BOARD_XY, 0.0, z_from)
+        self.say("Turning around. Please turn to your right on the spot, "
+                 "and keep hold of the handle.")
+        yaw_in = self.robot.get_pose()[2]
+        self.pivot(yaw_in, -math.pi / 2, z_from,
+                   seconds=abs(wrap(-math.pi / 2 - yaw_in)) / EXIT_TURN_W)
+        self.walk_path(lift.turn_path(), z_from)
+        # Facing the doors, in the car, beside its user, waiting to go.
 
         z0, z1 = z_from, levels.floor_z(to_floor)
         yaw = math.pi                      # facing the doors for the ride
@@ -4753,7 +4782,7 @@ class Run:
             ticks = 0
         for k in range(1, ticks + 1):
             z = z0 + (z1 - z0) * k / ticks
-            self.robot.place(lift.LIFT_XY, yaw, z=z)
+            self.robot.place(lift.TURNED_XY, yaw, z=z)
             self.robot.move_mocap("lift_car", lift.car_pos(z))
             # Round to the nearest storey so the pip in the video flips as the
             # car passes each slab, not only when it arrives.
