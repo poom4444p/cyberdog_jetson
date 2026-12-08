@@ -2334,6 +2334,11 @@ class Run:
             raise HandleStop(f"by a tug on the handle at t={t:.1f}s on floor "
                              f"{self.floor}; nobody pressed continue")
 
+    def follow_user(self):
+        """Keep track of the person on the handle in and by the lift car (lift.follow)."""
+        x, y, yaw = self.robot.get_pose()
+        self.user_follow = lift.follow(getattr(self, "user_follow", None), (x, y), yaw)
+
     def handle_wait(self):
         """The scripted moves into and out of the lift stop for a tug too.
 
@@ -2341,6 +2346,7 @@ class Run:
         dog where it is, still filming, until continue.
         """
         self.handle_tick()
+        self.follow_user()
         while self.mux.stopped:
             x, y, yaw = self.robot.get_pose()
             self.robot.place((x, y), yaw)
@@ -4756,14 +4762,21 @@ class Run:
         # handle is wholly inside the car, then round in front of them to face
         # the doors at their left, while they turn on the spot: a pivot here
         # swings them into the car's walls. See lift.BOARD_XY.
+        self.user_follow = None
         self.face(lift.BOARD_XY)
         self.glide(lift.BOARD_XY, 0.0, z_from)
         self.say("Turning around. Please turn to your right on the spot, "
                  "and keep hold of the handle.")
-        yaw_in = self.robot.get_pose()[2]
+        x_in, y_in, yaw_in = self.robot.get_pose()
+        self.follow_user()
+        user = self.user_follow or lift.USER_XY
         self.pivot(yaw_in, -math.pi / 2, z_from,
                    seconds=abs(wrap(-math.pi / 2 - yaw_in)) / EXIT_TURN_W)
-        self.walk_path(lift.turn_path(), z_from)
+        path = lift.turn_path((x_in, y_in), user)
+        print(f"    LIFT turn: dog stopped at ({x_in:.2f}, {y_in:.2f}), user at "
+              f"({user[0]:.2f}, {user[1]:.2f}), turning to ({path[-1][0]:.2f}, {path[-1][1]:.2f})")
+        self.walk_path(path, z_from)
+        self.lift_spot = path[-1][:2]
         # Facing the doors, in the car, beside its user, waiting to go.
 
         z0, z1 = z_from, levels.floor_z(to_floor)
@@ -4782,7 +4795,7 @@ class Run:
             ticks = 0
         for k in range(1, ticks + 1):
             z = z0 + (z1 - z0) * k / ticks
-            self.robot.place(lift.TURNED_XY, yaw, z=z)
+            self.robot.place(self.lift_spot, yaw, z=z)
             self.robot.move_mocap("lift_car", lift.car_pos(z))
             # Round to the nearest storey so the pip in the video flips as the
             # car passes each slab, not only when it arrives.
@@ -4796,8 +4809,19 @@ class Run:
         # Out west into the corridor before the velocity loop takes over, so
         # the first thing it does is not a turn into the shaft wall -- and,
         # when the way on is round a corner, turned to it here: see EXIT_TURN_MIN.
-        spot, heading = self.exit_spot(to_floor, onward)
+        # Straight out first, until the person on the handle is out of the car
+        # too: a turn with them still in the doorway draws them across the
+        # corner of the shaft wall (lift.user_out). Then the exit as before,
+        # from there -- and the way out watched for people from the car on.
+        x, y, yaw = self.robot.get_pose()
+        self.follow_user()
+        out = lift.walk_out((x, y), yaw, self.user_follow)
+        out = (min(out[0], lift.WAIT_XY[0]), out[1])
+        spot, heading = self.exit_spot(to_floor, onward, base=out)
         self.exit_wait(to_floor, spot, heading)
+        self.glide(out, math.pi, z1)
+        print(f"    LIFT out: walked straight out to ({out[0]:.2f}, {out[1]:.2f}), user "
+              f"{'clear' if lift.user_out(self.user_follow) else 'NOT clear'} of the car")
         self.glide(spot, math.pi, z1)
         turn = wrap(heading - math.pi)
         if turn:
@@ -4838,7 +4862,7 @@ class Run:
                 said = True
             self.ped["waited"] += 1
 
-    def exit_spot(self, floor, onward):
+    def exit_spot(self, floor, onward, base=None):
         """(where to stand outside the car, the heading to turn to there).
 
         The way on is the leg out's first target, through the funnel of a door
@@ -4847,15 +4871,15 @@ class Run:
         on the line from WAIT_XY towards it (EXIT_SHIFT), the nearest from
         which the person on the handle keeps HANDLER_ROOM through the whole
         turn, or else the roomiest."""
-        x0, y0 = lift.WAIT_XY
+        x0, y0 = base or lift.WAIT_XY
         if not onward or len(onward) < 2:
-            return lift.WAIT_XY, math.pi
+            return (x0, y0), math.pi
         goal = tuple(onward[1])
         tx, ty = self.funnel(self.router.gates(floor, onward), (x0, y0), goal)[0]
         heading = math.atan2(ty - y0, tx - x0)
         turn = wrap(heading - math.pi)
         if abs(turn) < EXIT_TURN_MIN:
-            return lift.WAIT_XY, math.pi
+            return (x0, y0), math.pi
         live = self.clearance(floor)
         ux, uy = math.cos(heading), math.sin(heading)
         best = None
@@ -4868,7 +4892,7 @@ class Run:
                 return (x, y), heading
             if best is None or room > best[0]:
                 best = (room, (x, y))
-        return (best[1] if best else lift.WAIT_XY), heading
+        return (best[1] if best else (x0, y0)), heading
 
     @staticmethod
     def flights(from_floor, to_floor):

@@ -77,27 +77,97 @@ BOARD_FRONT = 0.40              # m, the dog's nose to the back wall when it sto
 DOG_HALF_L = 0.35               # m, trunk centre to nose (crowd.DOG_R)
 HANDLE_L = 1.1                  # m, the dog's centre to its user's (run_building.HANDLER_BEHIND)
 USER_R = 0.25                   # m, half the user's shoulder width (run_building.HANDLER_R)
-USER_WALL = 0.35                # m, the user's shoulder to the left wall
-TURN_SIDE = 0.70                # m, the user's centre to the dog's, across, once turned
+USER_WALL = 0.30                # m, the user's shoulder to the left wall (the dog's rear swings to 0.20 of it pivoting)
+TURN_SIDE = 0.80                # m, the user's centre to the dog's, across, once turned.
+                                # 0.70 left 0.29 m between the trunk and their shoulder
+                                # on paper and touched on HIL (board lag ~0.1 m, 12-08)
 TURN_BACK = 0.10                # m the dog ends nearer the doors than its user
+DOG_HALF_W = 0.155              # m, the trunk's half width
+END_WALL = 0.30                 # m, the trunk's side to the right wall once turned
+OUT_CLEAR = 0.15                # m the user's shoulder is west of the car before the dog turns
+OUT_MAX = 2.5                   # m walked straight out at most, waiting for that
 BOARD_XY = (CAR[1] - BOARD_FRONT - DOG_HALF_L, CAR[3] - USER_WALL - USER_R)
 USER_XY = (BOARD_XY[0] - HANDLE_L, BOARD_XY[1])
-TURNED_XY = (USER_XY[0] + TURN_BACK, USER_XY[1] - TURN_SIDE)
 
 
-def turn_path(n=24):
-    """[(x, y, yaw)] from BOARD_XY facing in (east) to TURNED_XY facing the
-    doors (west): a quarter of an oval round the front of the user, clockwise,
-    the dog's heading along it."""
+def in_car(xy, r=0.0):
+    """(x, y) in the car's footprint; with r, a disc of radius r wholly in it."""
+    return CAR[0] + r <= xy[0] <= CAR[1] - r and CAR[2] + r <= xy[1] <= CAR[3] - r
+
+
+def follow(user, dog_xy, dog_yaw):
+    """Where the person on the handle is in and by the car: the rule go2_world
+    scores them by (score.Score.user_at). None outside it: the rigid handle,
+    HANDLE_L behind along the heading. From the moment the dog's centre is in
+    the car they stand where they are unless the dog is more than HANDLE_L
+    away, and are then drawn along the handle to it -- they turn on the spot
+    while the dog walks round them. Back to None (rigid) once both are out of
+    the car and the follower is within 0.2 m of the rigid handle's point."""
     import math
-    cx, cy = TURNED_XY[0], BOARD_XY[1]
-    a, b = BOARD_XY[0] - TURNED_XY[0], BOARD_XY[1] - TURNED_XY[1]
+    x, y = dog_xy
+    rigid = (x - HANDLE_L * math.cos(dog_yaw), y - HANDLE_L * math.sin(dog_yaw))
+    if user is None:
+        if not in_car(dog_xy):
+            return None
+        user = rigid
+    ux, uy = user
+    d = math.hypot(x - ux, y - uy)
+    if d > HANDLE_L:
+        ux, uy = x + (ux - x) * HANDLE_L / d, y + (uy - y) * HANDLE_L / d
+    if (not in_car(dog_xy) and not in_car((ux, uy), -USER_R)
+            and math.hypot(ux - rigid[0], uy - rigid[1]) <= 0.2):
+        return None
+    return ux, uy
+
+
+def turned_xy(user):
+    """Where the dog ends its turn: beside `user`, on their left facing the
+    doors, TURN_SIDE across and TURN_BACK nearer the doors -- but never nearer
+    the right-hand wall than END_WALL."""
+    return (user[0] + TURN_BACK, max(user[1] - TURN_SIDE, CAR[2] + DOG_HALF_W + END_WALL))
+
+
+TURNED_XY = turned_xy(USER_XY)
+
+
+def turn_path(start=BOARD_XY, user=USER_XY, n=24):
+    """[(x, y, yaw)] from `start` (the dog, facing in: east) to turned_xy(user)
+    facing the doors (west): a quarter of an oval round the front of the user,
+    clockwise, the dog's heading along it. Planned round where the user is,
+    not where they were meant to be: the dog stops a little short on a board
+    and its user follows the line it walked in on."""
+    import math
+    end = turned_xy(user)
+    cx, cy = end[0], start[1]
+    a, b = start[0] - end[0], start[1] - end[1]
     out = []
     for k in range(n + 1):
         phi = -math.pi / 2 * k / n
         out.append((cx + a * math.cos(phi), cy + b * math.sin(phi),
                     math.atan2(-b * math.cos(phi), a * math.sin(phi))))
     return out
+
+
+def walk_out(dog_xy, dog_yaw, user, step=0.05):
+    """Where the dog has walked to, straight out (west) from dog_xy, once the
+    person on the handle is out of the car (user_out) -- OUT_MAX at most.
+    Worked out before it moves, so the way out can be watched for people
+    first (run_building.exit_wait): the scripted walk does not look."""
+    import math
+    x, y = dog_xy
+    walked = 0.0
+    while not user_out(user) and walked < OUT_MAX:
+        x -= step
+        walked += step
+        user = follow(user, (x, y), math.pi)
+    return (x, y)
+
+
+def user_out(user):
+    """Is the person on the handle out of the car, OUT_CLEAR past its open face?
+    Only then may the dog turn: turning with them still in the doorway draws
+    them across the corner of the shaft wall (HIL smoke 12-08, server room)."""
+    return user is None or user[0] + USER_R <= CAR[0] - OUT_CLEAR
 
 
 def in_doorway(xy):
