@@ -107,16 +107,3 @@ def test_the_dog_walks_out_until_its_user_is_clear_of_the_car():
 def pytest_approx(v):
     import pytest
     return pytest.approx(v)
-
-
-def test_lined_up_outside_the_car_and_clear_of_its_returns_while_turning():
-    px, py = lift.PRE_XY
-    assert px < X0 and py == lift.BOARD_XY[1]
-    reach = math.hypot(lift.DOG_HALF_L, lift.DOG_HALF_W)        # a pivot's sweep
-    # The shaft's west returns are at the open face (x X0-0.1..X0), beside the car.
-    assert px + reach < X0 - 0.1 or Y1 - (py + reach) > 0.0
-    # Walking in from there, its user follows straight behind to USER_XY.
-    u = None
-    for k in range(int((lift.BOARD_XY[0] - px) / 0.02) + 1):
-        u = lift.follow(u, (min(px + 0.02 * k, lift.BOARD_XY[0]), py), 0.0)
-    assert math.dist(u, lift.USER_XY) < 0.03                    # one 2 cm step

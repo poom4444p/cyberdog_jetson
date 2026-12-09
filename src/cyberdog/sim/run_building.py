@@ -4763,10 +4763,7 @@ class Run:
         # the doors at their left, while they turn on the spot: a pivot here
         # swings them into the car's walls. See lift.BOARD_XY.
         self.user_follow = None
-        self.face(lift.PRE_XY)
-        x, y, _ = self.robot.get_pose()
-        self.glide(lift.PRE_XY, math.atan2(lift.PRE_XY[1] - y, lift.PRE_XY[0] - x), z_from)
-        self.pivot(self.robot.get_pose()[2], 0.0, z_from, seconds=1.2)
+        self.face(lift.BOARD_XY)
         self.glide(lift.BOARD_XY, 0.0, z_from)
         self.say("Turning around. Please turn to your right on the spot, "
                  "and keep hold of the handle.")
