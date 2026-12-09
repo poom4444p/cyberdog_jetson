@@ -141,3 +141,17 @@ def test_after_passing_the_user_the_dog_walks_back_to_its_own_line():
     # into the corridor's south wall (room 204, room 303).
     dog, user = (46.10, 9.15), (45.95, 9.65)
     assert lift.walk_out(dog, math.pi, user)[1] == dog[1]
+
+
+def test_the_leg_to_the_lift_ends_level_with_the_boarding_line():
+    # HIL smoke 12-09: from WAIT_XY (the car's centre line) the dog walked in
+    # on a slant and its user stood 0.2 m south of USER_XY in 8 rounds of 8.
+    pts, says = rb.lift_approach([(40.0, 9.5), (44.0, 9.5), lift.LIFT_XY], ["", "", "lift"])
+    assert pts[-1] == lift.ENTRY_XY and says[-1] == "lift"
+    assert lift.ENTRY_XY[1] == lift.BOARD_XY[1] and not lift.in_car(lift.ENTRY_XY)
+    # Walked straight in from there, its user follows the line to where planned.
+    user, x = None, lift.ENTRY_XY[0]
+    while x < lift.BOARD_XY[0] - 1e-9:
+        x = min(x + 0.05, lift.BOARD_XY[0])
+        user = lift.follow(user, (x, lift.BOARD_XY[1]), 0.0)
+    assert math.dist(user, lift.USER_XY) < 0.05

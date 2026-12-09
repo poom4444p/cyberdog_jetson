@@ -90,6 +90,13 @@ OUT_CLEAR = 0.15                # m the user's shoulder is west of the car befor
 OUT_MAX = 2.5                   # m walked straight out at most, waiting for that
 BOARD_XY = (CAR[1] - BOARD_FRONT - DOG_HALF_L, CAR[3] - USER_WALL - USER_R)
 USER_XY = (BOARD_XY[0] - HANDLE_L, BOARD_XY[1])
+# The leg to the lift ends here, not on the car's centre line (WAIT_XY): level
+# with BOARD_XY, so the dog walks in straight and its user, following the line
+# it walked, stands where USER_XY plans them. From WAIT_XY the dog walked in on
+# a slant and its user stood 0.2 m south of plan, every run, and the board,
+# which ends the turn ~0.15 m short whatever the plan, then stood with its
+# flank on them (HIL smoke 12-09, 8 rounds: user at y 9.63-9.66, not 9.85).
+ENTRY_XY = (WAIT_XY[0], BOARD_XY[1])
 
 
 def in_car(xy, r=0.0):

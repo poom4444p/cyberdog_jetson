@@ -1499,14 +1499,15 @@ def lift_approach(pts, says):
     velocity controller used to drive the dog through the open face and park it
     in the shaft -- before the lift had been called, and with a scripted "walk
     in" afterwards that had nowhere left to walk. Drop the checkpoints in the
-    doorway and end at the standoff; the handover happens there and lift_ride
-    walks the last metre in. The final announcement ("take the lift") comes
+    doorway and end at the standoff, level with where the dog stops in the car
+    (lift.ENTRY_XY); the handover happens there and lift_ride walks the last
+    metres in, straight. The final announcement ("take the lift") comes
     with it, because it is still the last thing said on this leg.
     """
     keep = [k for k, p in enumerate(pts) if not lift.in_doorway(p)]
     if keep and keep[-1] == len(pts) - 1:      # handed over outside already
         return pts, says
-    return ([pts[k] for k in keep] + [lift.WAIT_XY],
+    return ([pts[k] for k in keep] + [lift.ENTRY_XY],
             [says[k] for k in keep] + [says[-1]])
 
 
