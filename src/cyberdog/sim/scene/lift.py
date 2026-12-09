@@ -78,12 +78,14 @@ DOG_HALF_L = 0.35               # m, trunk centre to nose (crowd.DOG_R)
 HANDLE_L = 1.1                  # m, the dog's centre to its user's (run_building.HANDLER_BEHIND)
 USER_R = 0.25                   # m, half the user's shoulder width (run_building.HANDLER_R)
 USER_WALL = 0.30                # m, the user's shoulder to the left wall (the dog's rear swings to 0.20 of it pivoting)
-TURN_SIDE = 0.80                # m, the user's centre to the dog's, across, once turned.
-                                # 0.70 left 0.29 m between the trunk and their shoulder
-                                # on paper and touched on HIL (board lag ~0.1 m, 12-08)
+TURN_GAP = 0.35                 # m planned between the trunk and the user's shoulder once turned.
+                                # The board cuts the end of the turn ~0.1 m towards them, the
+                                # brain's pose is ~0.06 m off the world's, and the trunk swings
+                                # setting off: 0.24 planned left ~0.03 m and touched (HIL smoke 12-09)
 TURN_BACK = 0.10                # m the dog ends nearer the doors than its user
 DOG_HALF_W = 0.155              # m, the trunk's half width
-END_WALL = 0.30                 # m, the trunk's side to the right wall once turned
+END_WALL = 0.20                 # m, the trunk's side to the right wall once turned: the
+                                # board's guard band is 0.30 m off its centre line (0.355 here)
 OUT_CLEAR = 0.15                # m the user's shoulder is west of the car before the dog turns
 OUT_MAX = 2.5                   # m walked straight out at most, waiting for that
 BOARD_XY = (CAR[1] - BOARD_FRONT - DOG_HALF_L, CAR[3] - USER_WALL - USER_R)
@@ -122,12 +124,10 @@ def follow(user, dog_xy, dog_yaw):
 
 def turned_xy(user):
     """Where the dog ends its turn: beside `user`, on their left facing the
-    doors, TURN_BACK nearer the doors than them, across in the middle of the
-    room between the right-hand wall and their shoulder -- equal margin both
-    sides for a board that stops ~0.15 m off -- but no further from them than
-    TURN_SIDE, and never nearer that wall than END_WALL."""
-    mid = (CAR[2] + user[1] - USER_R) / 2
-    return (user[0] + TURN_BACK, max(mid, user[1] - TURN_SIDE, CAR[2] + DOG_HALF_W + END_WALL))
+    doors, TURN_BACK further in than them, its trunk TURN_GAP from their
+    shoulder -- but never nearer the right-hand wall than END_WALL."""
+    return (user[0] + TURN_BACK, max(user[1] - USER_R - DOG_HALF_W - TURN_GAP,
+                                     CAR[2] + DOG_HALF_W + END_WALL))
 
 
 TURNED_XY = turned_xy(USER_XY)
@@ -151,14 +151,11 @@ def turn_path(start=BOARD_XY, user=USER_XY, n=24):
     return out
 
 
-# Closed loop on the gap: after the turn, and again after the ride (a board
-# drifts ~0.1 m standing), the dog's trunk is measured against where its user
-# is (follow) and steps sideways away from them when the gap is under GAP_MIN.
-# Round 2 of the HIL smoke (12-08) ended the turn 0.15 m short and drifted on
-# the ride to 0.40 m centre to centre: its flank on their body for ~2 s.
-GAP_MIN = 0.10                  # m, the trunk to the user's shoulder, at least
-GAP_AIM = 0.15                  # m, what a side step aims for
-STEP_WALL = 0.15                # m, the trunk's side to the car wall a side step keeps
+# The gap is measured, not stepped: in the car the board's guard and the
+# policy's sideways deadzone (run_building.VY_MIN) leave no sideways step
+# (HIL smoke 12-09: asked one, it walked 0.08 m forward instead). Run.lift_gap
+# logs it after the turn and when the doors open; under GAP_MIN is flagged.
+GAP_MIN = 0.20                  # m, the trunk to the user's shoulder, in the brain's frame
 
 
 def user_gap(dog_xy, dog_yaw, user):
@@ -171,33 +168,32 @@ def user_gap(dog_xy, dog_yaw, user):
     return math.hypot(max(abs(fx) - DOG_HALF_L, 0), max(abs(fy) - DOG_HALF_W, 0)) - USER_R
 
 
-def side_step(dog_xy, dog_yaw, user, step=0.01):
-    """Where the dog steps to, across the car (y) away from `user`, for a gap
-    of GAP_AIM -- but no nearer a side wall than STEP_WALL. dog_xy when the
-    gap is already GAP_MIN or more."""
-    x, y = dog_xy
-    if user_gap(dog_xy, dog_yaw, user) >= GAP_MIN:
-        return dog_xy
-    away = -1.0 if y <= user[1] else 1.0
-    lo, hi = CAR[2] + DOG_HALF_W + STEP_WALL, CAR[3] - DOG_HALF_W - STEP_WALL
-    while user_gap((x, y), dog_yaw, user) < GAP_AIM and lo < y + away * step < hi:
-        y += away * step
-    return (x, y)
+def out_y(dog_y, user):
+    """The y the dog walks out to: away from its user beside it, to TURN_GAP
+    if the car leaves room, never nearer the right-hand wall than END_WALL --
+    and never towards them. Passing them on the way out is where the trunk
+    touched, setting off (HIL smoke 12-09, floor 3)."""
+    if user is None:
+        return dog_y
+    want = max(user[1] - USER_R - DOG_HALF_W - TURN_GAP, CAR[2] + DOG_HALF_W + END_WALL)
+    return min(dog_y, want) if dog_y < user[1] else dog_y
 
 
 def walk_out(dog_xy, dog_yaw, user, step=0.05):
-    """Where the dog has walked to, straight out (west) from dog_xy, once the
+    """Where the dog has walked to, out (west, edging away from its user:
+    out_y) from dog_xy, once the
     person on the handle is out of the car (user_out) -- OUT_MAX at most.
     Worked out before it moves, so the way out can be watched for people
     first (run_building.exit_wait): the scripted walk does not look."""
     import math
     x, y = dog_xy
+    y_out = out_y(y, user)
     walked = 0.0
     while not user_out(user) and walked < OUT_MAX:
         x -= step
         walked += step
         user = follow(user, (x, y), math.pi)
-    return (x, y)
+    return (x, y_out)
 
 
 def user_out(user):

@@ -1212,7 +1212,6 @@ SWING_PEOPLE = 0.70       # metres, dog centre to a person's predicted centre,
 GLIDE_TOL_M, GLIDE_TOL_YAW = 0.15, 0.20   # m, rad: near enough the end of a glide()
 GLIDE_SETTLE_S = 6.0      # s a board may take, after a glide's line, to get there
 GLIDE_STUCK_M, GLIDE_STUCK_S = 0.03, 1.0  # m in s: less headway is a board that will get no nearer
-NUDGE_TOL_M, NUDGE_S = 0.03, 3.0          # m, s: a side step in the lift car (Run.nudge)
 HOLD_TURN_S = 3.0         # seconds a turn that would put the person on the handle
                           # into a wall (closer than HANDLER_R) is held, when no
                           # eased or sideways version avoids it, before the
@@ -4714,46 +4713,18 @@ class Run:
         x, y, yaw = path[-1]
         self.settle((x, y), yaw, z)
 
-    def lift_gap(self, z, yaw, when):
-        """Closed loop on the gap to the person on the handle in the car: log
-        it, and when the trunk is nearer their shoulder than lift.GAP_MIN, step
-        sideways away from them (lift.side_step), then log it again. A board
-        stops ~0.15 m off its scripted end and drifts standing (HIL 12-08)."""
+    def lift_gap(self, when):
+        """Log the gap between the dog's trunk and the person on the handle in
+        the car (lift.user_gap), flagged under lift.GAP_MIN. Measured, not
+        stepped: no sideways step gets through in the car (see lift.GAP_MIN)."""
         self.follow_user()
         user = self.user_follow
         if user is None:
             return
         x, y, th = self.robot.get_pose()
         gap = lift.user_gap((x, y), th, user)
-        print(f"    LIFT gap ({when}): {gap:.2f} m, dog ({x:.2f}, {y:.2f}), "
-              f"user ({user[0]:.2f}, {user[1]:.2f})")
-        if gap >= lift.GAP_MIN:
-            return
-        to = lift.side_step((x, y), th, user)
-        self.nudge(to, yaw, z)
-        self.follow_user()
-        x, y, th = self.robot.get_pose()
-        print(f"    LIFT gap ({when}, stepped aside): "
-              f"{lift.user_gap((x, y), th, self.user_follow or user):.2f} m, dog ({x:.2f}, {y:.2f})")
-
-    def nudge(self, to_xy, yaw, z):
-        """A short step, closer than settle's GLIDE_TOL_M (which is about the
-        size of the step): to within NUDGE_TOL_M, NUDGE_S at most, and given up
-        on, as settle does, when the board makes no headway."""
-        moved = (self.robot.get_pose()[:2], 0)
-        for k in range(int(NUDGE_S / self.robot.CONTROL_DT)):
-            x, y, _ = self.robot.get_pose()
-            if math.dist((x, y), to_xy) <= NUDGE_TOL_M:
-                break
-            (mx, my), at = moved
-            if math.dist((x, y), (mx, my)) > GLIDE_STUCK_M:
-                moved = ((x, y), k)
-            elif (k - at) * self.robot.CONTROL_DT >= GLIDE_STUCK_S:
-                break
-            self.handle_wait()
-            self.robot.place(to_xy, yaw, z=z)
-            self.step_crowd()
-            self.frame()
+        print(f"    LIFT gap ({when}): {gap:.2f} m{' LOW' if gap < lift.GAP_MIN else ''}, "
+              f"dog ({x:.2f}, {y:.2f}), user ({user[0]:.2f}, {user[1]:.2f})")
 
     def pivot(self, from_yaw, to_yaw, z, seconds=1.0):
         """Turn on the spot, scripted, inside the car."""
@@ -4818,7 +4789,7 @@ class Run:
         print(f"    LIFT turn: dog stopped at ({x_in:.2f}, {y_in:.2f}), user at "
               f"({user[0]:.2f}, {user[1]:.2f}), turning to ({path[-1][0]:.2f}, {path[-1][1]:.2f})")
         self.walk_path(path, z_from)
-        self.lift_gap(z_from, path[-1][2], "turned")
+        self.lift_gap("turned")
         self.lift_spot = self.robot.get_pose()[:2]
         # Facing the doors, in the car, beside its user, waiting to go.
 
@@ -4856,7 +4827,7 @@ class Run:
         # too: a turn with them still in the doorway draws them across the
         # corner of the shaft wall (lift.user_out). Then the exit as before,
         # from there -- and the way out watched for people from the car on.
-        self.lift_gap(z1, math.pi, "doors open")
+        self.lift_gap("doors open")
         x, y, yaw = self.robot.get_pose()
         self.follow_user()
         out = lift.walk_out((x, y), yaw, self.user_follow)

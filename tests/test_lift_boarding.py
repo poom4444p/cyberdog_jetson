@@ -56,7 +56,7 @@ def test_round_the_user_the_dog_never_touches_them_nor_drags_them():
 def test_round_the_user_the_dog_stays_inside_the_car():
     for x, y, yaw in lift.turn_path(n=48):
         for cx, cy in dog_corners(x, y, yaw):
-            assert X0 + 0.05 <= cx <= X1 - 0.20 and Y0 + 0.20 <= cy <= Y1 - 0.20
+            assert X0 + 0.05 <= cx <= X1 - 0.20 and Y0 + 0.15 <= cy <= Y1 - 0.20
 
 
 def gap_to_user(x, y, yaw, user):
@@ -77,7 +77,7 @@ def test_the_turn_is_planned_round_where_the_user_really_is():
     for x, y, yaw in path:
         assert gap_to_user(x, y, yaw, user) >= lift.USER_R + 0.10
         for cx, cy in dog_corners(x, y, yaw):
-            assert Y0 + 0.20 <= cy <= Y1 - 0.20 and X0 <= cx <= X1 - 0.20
+            assert Y0 + 0.15 <= cy <= Y1 - 0.20 and X0 <= cx <= X1 - 0.20
 
 
 def test_the_follower_rule_is_the_worlds():
@@ -94,7 +94,7 @@ def test_the_dog_walks_out_until_its_user_is_clear_of_the_car():
     user = lift.USER_XY
     end = lift.turned_xy(user)
     out = lift.walk_out(end, math.pi, user)
-    assert out[1] == end[1] and out[0] < X0                     # straight out, west
+    assert out[1] <= end[1] and out[0] < X0                     # out, west
     # Walk it again to see where the user is when the dog stops there.
     u, x = user, end[0]
     while x > out[0] + 1e-9:
@@ -109,33 +109,26 @@ def pytest_approx(v):
     return pytest.approx(v)
 
 
-def test_the_turn_ends_in_the_middle_of_the_room_beside_the_user():
-    # Equal margin to the right-hand wall and to the user's shoulder, so a
-    # board ~0.15 m off either way touches neither (HIL smoke 12-08: planned
-    # against the wall guard, it ended 0.15 m short, on its user).
+def test_the_turn_ends_turn_gap_from_the_user_where_the_car_has_room():
+    # HIL smoke 12-09: planned 0.24 m from their shoulder, the board ended
+    # ~0.03 m off it and touched setting off. TURN_GAP, or the wall's limit.
     x, y = lift.TURNED_XY
-    to_wall = y - lift.DOG_HALF_W - Y0
-    to_user = lift.user_gap((x, y), math.pi, lift.USER_XY)
-    assert abs(to_wall - to_user) < 0.02 and to_user >= 0.30
+    assert abs(lift.user_gap((x, y), math.pi, lift.USER_XY) - lift.TURN_GAP) < 1e-9
+    south = (lift.USER_XY[0], lift.USER_XY[1] - 0.20)          # stood south of plan
+    x, y = lift.turned_xy(south)
+    assert abs(y - lift.DOG_HALF_W - Y0 - lift.END_WALL) < 1e-9
+    assert lift.user_gap((x, y), math.pi, south) >= 0.28
 
 
-def test_a_dog_too_near_its_user_steps_away_from_them():
-    # Round 2, server room (brain frame): dog (46.12, 9.26) facing the doors,
-    # user (45.92, 9.66): its flank on their body.
-    dog, user = (46.12, 9.26), (45.92, 9.66)
-    assert lift.user_gap(dog, math.pi, user) < lift.GAP_MIN
-    to = lift.side_step(dog, math.pi, user)
-    assert to[0] == dog[0] and to[1] < dog[1]                    # across, away from them
-    assert lift.user_gap(to, math.pi, user) >= lift.GAP_AIM - 1e-9
-    assert to[1] - lift.DOG_HALF_W - Y0 >= lift.STEP_WALL       # and off the wall
+def test_the_turn_end_keeps_out_of_the_boards_guard_band():
+    for user in (lift.USER_XY, (lift.USER_XY[0], Y0 + 0.5)):
+        assert lift.turned_xy(user)[1] - Y0 > rb.BOARD_STOP_M + 0.05
 
 
-def test_a_side_step_stops_at_the_wall():
-    dog, user = (46.12, 9.0), (45.92, 9.35)
-    to = lift.side_step(dog, math.pi, user)
-    assert to[1] - lift.DOG_HALF_W - Y0 >= lift.STEP_WALL - 1e-9
-    assert to[1] - lift.DOG_HALF_W - Y0 < lift.STEP_WALL + 0.011
-
-
-def test_a_dog_with_room_does_not_step():
-    assert lift.side_step(lift.TURNED_XY, math.pi, lift.USER_XY) == lift.TURNED_XY
+def test_walking_out_edges_away_from_the_user_and_never_towards_them():
+    # Round 4, server room (brain frame): dog (46.10, 9.15) beside user (45.95, 9.65).
+    dog, user = (46.10, 9.15), (45.95, 9.65)
+    out = lift.walk_out(dog, math.pi, user)
+    assert out[1] < dog[1] and out[1] >= Y0 + lift.DOG_HALF_W + lift.END_WALL - 1e-9
+    far = (46.10, 8.95)
+    assert lift.walk_out(far, math.pi, user)[1] == far[1]
