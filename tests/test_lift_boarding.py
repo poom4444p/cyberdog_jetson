@@ -56,7 +56,7 @@ def test_round_the_user_the_dog_never_touches_them_nor_drags_them():
 def test_round_the_user_the_dog_stays_inside_the_car():
     for x, y, yaw in lift.turn_path(n=48):
         for cx, cy in dog_corners(x, y, yaw):
-            assert X0 + 0.05 <= cx <= X1 - 0.20 and Y0 + 0.15 <= cy <= Y1 - 0.20
+            assert X0 + 0.05 <= cx <= X1 - 0.20 and Y0 + 0.20 <= cy <= Y1 - 0.20
 
 
 def gap_to_user(x, y, yaw, user):
@@ -77,7 +77,10 @@ def test_the_turn_is_planned_round_where_the_user_really_is():
     for x, y, yaw in path:
         assert gap_to_user(x, y, yaw, user) >= lift.USER_R + 0.10
         for cx, cy in dog_corners(x, y, yaw):
-            assert Y0 + 0.15 <= cy <= Y1 - 0.20 and X0 <= cx <= X1 - 0.20
+            # On paper the rear swings to 0.12 m of the right wall with the
+            # user 0.2 m south of plan; a board cuts the turn towards the user,
+            # away from that wall (HIL smoke 12-09).
+            assert Y0 + 0.12 <= cy <= Y1 - 0.20 and X0 <= cx <= X1 - 0.20
 
 
 def test_the_follower_rule_is_the_worlds():
@@ -141,3 +144,12 @@ def test_after_passing_the_user_the_dog_walks_back_to_its_own_line():
     # into the corridor's south wall (room 204, room 303).
     dog, user = (46.10, 9.15), (45.95, 9.65)
     assert lift.walk_out(dog, math.pi, user)[1] == dog[1]
+
+
+def test_the_turn_ends_on_a_straight_line_the_board_can_walk_onto():
+    # HIL smoke 12-09: 5/5 boards cut the oval and ended 0.15-0.2 m short of
+    # the end, towards the user; sideways the board does not step.
+    path = lift.turn_path()
+    end = path[-1]
+    tail = [p for p in path if abs(p[1] - end[1]) < 1e-9 and abs(rb.wrap(p[2] - math.pi)) < 1e-9]
+    assert tail[0][0] - end[0] >= lift.TURN_TAIL - 1e-9

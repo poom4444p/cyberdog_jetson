@@ -84,6 +84,7 @@ TURN_GAP = 0.35                 # m planned between the trunk and the user's sho
                                 # setting off: 0.24 planned left ~0.03 m and touched (HIL smoke 12-09)
 TURN_BACK = 0.10                # m the dog ends nearer the doors than its user
 DOG_HALF_W = 0.155              # m, the trunk's half width
+TURN_TAIL = 0.25                # m walked straight on at the end of the turn (turn_path)
 END_WALL = 0.20                 # m, the trunk's side to the right wall once turned: the
                                 # board's guard band is 0.30 m off its centre line (0.355 here)
 OUT_CLEAR = 0.15                # m the user's shoulder is west of the car before the dog turns
@@ -135,19 +136,26 @@ TURNED_XY = turned_xy(USER_XY)
 
 def turn_path(start=BOARD_XY, user=USER_XY, n=24):
     """[(x, y, yaw)] from `start` (the dog, facing in: east) to turned_xy(user)
-    facing the doors (west): a quarter of an oval round the front of the user,
-    clockwise, the dog's heading along it. Planned round where the user is,
-    not where they were meant to be: the dog stops a little short on a board
-    and its user follows the line it walked in on."""
+    facing the doors (west): a quarter of an oval round the front of the
+    user, clockwise, the dog's heading along it, then TURN_TAIL straight on
+    to the end. Planned round where the user is, not where they were meant
+    to be: the dog stops a little short on a board and its user follows the
+    line it walked in on. The straight tail is where a board, which cuts the
+    oval ~0.15 m towards its user and cannot step sideways to make it up,
+    walks onto the end line (HIL smoke 12-09: 5/5 ended 0.15-0.2 m short)."""
     import math
     end = turned_xy(user)
-    cx, cy = end[0], start[1]
-    a, b = start[0] - end[0], start[1] - end[1]
+    tail = min(TURN_TAIL, max(start[0] - end[0] - 0.3, 0.0))
+    cx, cy = end[0] + tail, start[1]
+    a, b = start[0] - cx, start[1] - end[1]
     out = []
     for k in range(n + 1):
         phi = -math.pi / 2 * k / n
         out.append((cx + a * math.cos(phi), cy + b * math.sin(phi),
                     math.atan2(-b * math.cos(phi), a * math.sin(phi))))
+    m = max(int(round(tail / 0.05)), 0)
+    for k in range(1, m + 1):
+        out.append((cx - tail * k / m, end[1], math.pi))
     return out
 
 
