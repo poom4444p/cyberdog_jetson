@@ -71,6 +71,11 @@ class MapFix:
         self.over = 0         # refinements past the bound in a row (LOST_SCANS)
         self.refused = 0      # refinements past it that were refused, C kept
         self.size = []        # |t|, |th| after each refinement, for the summary
+        # Held in the lift car: what the LiDAR sees there is the car and the
+        # shaft, not the map's walls, and a fit against the floor's map pulled
+        # C off by metres; the next floor starts from it (carry) and the
+        # routes down the floor-3 corridor were lost (HIL smoke 12-09, room 303).
+        self.hold = False
 
     def use(self, field):
         """The floor's LiveClearance (faces, res, ox, oy, H), or None (in the
@@ -80,6 +85,10 @@ class MapFix:
         if field is not self.field and field is not None and self.carry is not None:
             self.corr[id(field)] = self.carry
         self.field = field
+
+    def state(self):
+        """C now, (tx, ty, th), for the log."""
+        return self._c() if self.field is not None else (self.carry or (0.0, 0.0, 0.0))
 
     def _c(self):
         return self.corr.get(id(self.field), (0.0, 0.0, 0.0)) if self.field is not None \
@@ -131,7 +140,7 @@ class MapFix:
     def refine(self, p, centre):
         """Fold one corrected scan (N, 2+), map frame, into C. `centre` is the
         dog's corrected (x, y). Returns the points with the new C applied."""
-        if self.field is None or len(p) < MIN_POINTS:
+        if self.field is None or self.hold or len(p) < MIN_POINTS:
             return p
         self.n += 1
         F, GX, GY = self._fields()

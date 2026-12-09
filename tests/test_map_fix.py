@@ -190,3 +190,13 @@ def test_one_scan_past_the_bound_does_not_throw_the_correction_away():
     assert mf.resets == 0 and mf.refused == 3
     assert max(abs(p[2] - poses[0][2]) for p in poses) < math.radians(1.0)  # no 9-12 deg flips
     assert max(math.dist(p[:2], poses[0][:2]) for p in poses) < 0.05
+
+
+def test_held_in_the_lift_the_correction_does_not_move():
+    import numpy as _np
+    from cyberdog.sim.sensing import map_fix as _mf
+    fix = _mf.MapFix()
+    fix.field = object()
+    fix.hold = True
+    p = _np.zeros((500, 3))
+    assert fix.refine(p, (0.0, 0.0)) is p and fix.n == 0

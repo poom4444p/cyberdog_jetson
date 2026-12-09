@@ -100,8 +100,30 @@ def test_a_corner_is_turned_where_a_board_stopping_short_still_has_room():
         live = run.clearance(leg.floor)
         turn = rb.wrap(heading - math.pi)
         d = math.dist((x, y), base)
+        if d < 1e-9:                     # turned where it stands, or not at all
+            assert min(run.handler_room(live, x, y, math.pi + turn * k / 8)
+                       for k in range(9)) >= rb.HANDLER_ROOM
+            continue
         sx = base[0] + (x - base[0]) * max(d - rb.GLIDE_TOL_M, 0) / d
         sy = base[1] + (y - base[1]) * max(d - rb.GLIDE_TOL_M, 0) / d
         for px, py in ((x, y), (sx, sy)):
             assert min(run.handler_room(live, px, py, math.pi + turn * k / 8)
                        for k in range(9)) >= rb.HANDLER_ROOM
+
+
+def test_out_past_the_first_checkpoints_the_leg_is_picked_up_ahead():
+    # HIL smoke 12-09, room 303: out at (44.1, 9.3), the leg's next checkpoint
+    # (44.4, 9.9) was behind it; it turned north 90 deg and back west again.
+    run, leg = run_and_leg("room 303")
+    base = (44.12, 9.27)
+    pts, says = rb.lift_pickup(leg.points, leg.says, base)
+    assert pts[0] == base and len(says) == len(pts)
+    assert all(math.dist(p, base) >= 0.8 for p in pts[1:2])
+    assert pts[-1] == tuple(leg.points[-1]) or list(pts[-1]) == list(leg.points[-1])
+    (x, y), heading = run.exit_spot(leg.floor, leg.points, base=base)
+    assert (x, y) == base and abs(rb.wrap(heading - math.pi)) < 1e-9   # straight on, west
+
+
+def test_a_leg_already_ahead_is_left_as_it_is():
+    run, leg = run_and_leg("server room")              # its door: 0.9 m on, south
+    assert rb.lift_pickup(leg.points, leg.says, (44.12, 9.27)) == (leg.points, leg.says)

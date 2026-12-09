@@ -95,6 +95,7 @@ LIFT_TURN_V = 0.2         # m/s round the user in the car (lift.turn_path): a wa
 # turns slowly where there is room for the person to come round with it.
 EXIT_TURN_MIN = math.radians(35)  # less than this off straight out: the leg turns as it walks
 EXIT_TURN_W = 0.5         # rad/s: the turn, scripted, slow enough to follow on a handle
+EXIT_LOOK_M = 2.0         # m along the leg out of the lift that the exit turn faces
 EXIT_SHIFT = (0.0, 0.15, 0.3, 0.45, 0.6, 0.75)   # m from WAIT_XY towards the way on
 # Out of the lift, the dog and its user leave together and clear the door
 # before anything stops them. Out of the floor-3 lift for the server room the
@@ -1524,6 +1525,25 @@ def lift_departure(pts, says):
         return pts, says
     return ([lift.WAIT_XY] + [pts[k] for k in keep],
             [says[0]] + [says[k] for k in keep])
+
+
+def lift_pickup(pts, says, xy, near=0.8):
+    """The leg out of the lift, picked up again where the dog stands once out.
+
+    It walks straight out until its user is clear of the car (lift.walk_out),
+    ~1 m past lift.WAIT_XY, and the leg's first checkpoints are then at its
+    side or behind it: aimed at, they turned it 90 deg north and back west
+    again outside the doors -- its user swung into the corridor's south wall
+    (HIL smoke 12-09, room 204 / room 303). Drop the leading checkpoints
+    within `near` m of it, the last one kept, and start the leg at `xy`; their
+    announcements go with the first one kept."""
+    k = 1
+    while k < len(pts) - 1 and math.dist(pts[k], xy) < near:
+        k += 1
+    if k == 1:
+        return pts, says
+    said = [a for got in says[:k] for a in got]
+    return [tuple(xy)] + list(pts[k:]), [[]] + [said + list(says[k])] + list(says[k + 1:])
 
 
 class Leg(NamedTuple):
@@ -4746,6 +4766,17 @@ class Run:
             self.step_crowd()
             self.frame()
 
+    def hold_map_fix(self, on, when):
+        """Stop (on) or restart the board's map fix refining its correction,
+        for the time in the lift car (map_fix.MapFix.hold), and log it."""
+        fix = getattr(self.robot, "map_fix", None)
+        if fix is None:
+            return
+        fix.hold = on
+        tx, ty, th = fix.state()
+        print(f"    LIFT map fix {'held' if on else 'free'} ({when}): "
+              f"C ({tx:+.2f}, {ty:+.2f}, {math.degrees(th):+.1f} deg)")
+
     def square_up(self, yaw, z):
         """Stand turning on the spot until the heading is within SQUARE_TOL of
         `yaw`, SQUARE_S at most. A board lags a scripted pivot: it set off
@@ -4792,6 +4823,7 @@ class Run:
         # handle is wholly inside the car, then round in front of them to face
         # the doors at their left, while they turn on the spot: a pivot here
         # swings them into the car's walls. See lift.BOARD_XY.
+        self.hold_map_fix(True, "boarding")
         self.user_follow = None
         self.face(lift.BOARD_XY)
         self.square_up(0.0, z_from)
@@ -4858,6 +4890,7 @@ class Run:
         self.glide(out, math.pi, z1)
         print(f"    LIFT out: walked straight out to ({out[0]:.2f}, {out[1]:.2f}), user "
               f"{'clear' if lift.user_out(self.user_follow) else 'NOT clear'} of the car")
+        self.hold_map_fix(False, "out")
         self.glide(spot, math.pi, z1)
         turn = wrap(heading - math.pi)
         if turn:
@@ -4910,7 +4943,10 @@ class Run:
         x0, y0 = base or lift.WAIT_XY
         if not onward or len(onward) < 2:
             return (x0, y0), math.pi
-        goal = tuple(onward[1])
+        # Where the leg will steer from here, a pure-pursuit lookahead along it,
+        # not its next checkpoint: out past them, those were at the dog's side.
+        onward, _ = lift_pickup(onward, [[]] * len(onward), (x0, y0))
+        goal = tuple(path_target(onward[1:], (x0, y0), EXIT_LOOK_M))
         tx, ty = self.funnel(self.router.gates(floor, onward), (x0, y0), goal)[0]
         heading = math.atan2(ty - y0, tx - x0)
         turn = wrap(heading - math.pi)
@@ -5365,6 +5401,9 @@ def main():
                 run.face(faces[k])
             if via == "lift":
                 run.lift_ride(floor, legs[k + 1][0], onward=legs[k + 1].points)
+                pts, says = lift_pickup(legs[k + 1].points, legs[k + 1].says,
+                                        run.robot.get_pose()[:2])
+                legs[k + 1] = legs[k + 1]._replace(points=pts, says=says)
             elif via == "stairs":
                 run.stairs_ride(floor, legs[k + 1][0])
             else:
