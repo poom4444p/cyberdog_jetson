@@ -35,6 +35,8 @@ MAX_CORR = 1.0               # m, furthest a point may be matched
 MOUNT_Z = 0.20               # m, sensor above the trunk origin (go2_world mid360.MOUNT_XYZ)
 CONFINED_M = 1.5             # m: half the returns nearer than this is a confined space
                              # (the lift car): the gyro's rotation, not the scans'
+LEVEL_GAIN = 0.15            # of the tilt off gravity taken out each sweep (~0.7 s at 10 Hz)
+ACC_ALPHA = 0.01             # per IMU sample (200 Hz): gravity's direction low-passed over ~0.5 s
 REANCHOR_DZ = 1.0            # m of bus height change: another floor, anchor again...
 SETTLE_DZ, SETTLE_S = 0.02, 1.0   # ...once the height has stayed within this for this
                                   # long: out of the car on the new floor. Anchored at
@@ -67,7 +69,7 @@ class LioOdometry:
     """Sensor-frame sweeps (and the IMU) in; the body pose, in the odometry's
     frame, out. Needs small_gicp; `available` is False without it."""
 
-    def __init__(self, mount_pitch=L.MOUNT_PITCH, leaf=LEAF, confined_rotation=True):
+    def __init__(self, mount_pitch=L.MOUNT_PITCH, leaf=LEAF, confined_rotation=True, level=True):
         try:
             import small_gicp
         except ImportError:
@@ -84,12 +86,49 @@ class LioOdometry:
         self.prev = np.eye(4)
         self.T0_body = None           # body pose of the first sweep, in the odometry frame
         self.gyro = []                # (t ns, rad/s) since the last sweep
+        # Held level by gravity. Nothing else holds roll and pitch: the scans
+        # of a moving car, which the LiDAR sees as the building sliding down,
+        # tilted the odometry frame 25 deg on a lift ride, and every metre
+        # walked on the next floor then read as 0.91 m (cos 25) -- 4 m short
+        # down the floor-3 corridor, past what map_fix may correct, and the
+        # dog lost (replay of HIL 12-09 12:26, room 303). The accelerometer's
+        # up, low-passed, is pulled back onto the up of the first sweep.
+        self.level = level
+        self.up = None                # sensor frame, unit: gravity's up, low-passed
+        # Up in the odometry frame (the first sweep's sensor frame), for a body
+        # standing level at the start: the mount's, not the first sweep's
+        # accelerometer -- taken then, with the dog standing up, it held the
+        # frame 5-7 deg off level for the whole route (replay, 12-09).
+        self.up_ref = self.T_sb[:3, :3] @ np.array([0.0, 0.0, 1.0])
         self.last_t = None            # ns, the last sweep's newest point
         self.n = 0
 
     def imu(self, samples):
         for s in samples:
             self.gyro.append((int(s.t), np.asarray(s.gyro, float)))
+            acc = getattr(s, "acc", None)
+            if acc is not None:
+                a = np.asarray(acc, float)
+                n = float(np.linalg.norm(a))
+                if n > 1e-6:
+                    a = a / n
+                    self.up = a if self.up is None else (1 - ACC_ALPHA) * self.up + ACC_ALPHA * a
+
+    def _level(self, T):
+        """T with LEVEL_GAIN of its tilt off gravity taken out: rotated about a
+        horizontal axis through the sensor, so heading and position stay."""
+        if not self.level or self.up is None:
+            return T
+        u = self.up / np.linalg.norm(self.up)
+        now = T[:3, :3] @ u
+        axis = np.cross(now, self.up_ref)
+        s = float(np.linalg.norm(axis))
+        if s < 1e-9:
+            return T
+        angle = math.atan2(s, float(np.dot(now, self.up_ref)))
+        T = T.copy()
+        T[:3, :3] = _rot(axis / s * angle * LEVEL_GAIN) @ T[:3, :3]
+        return T
 
     def _gyro_rotation(self, t0, t1):
         R, last = np.eye(3), t0
@@ -131,6 +170,7 @@ class LioOdometry:
                 # pose 0.44 m (replay of HIL 11-11 16:10). The gyro's turn.
                 T[:3, :3] = guess[:3, :3]
                 self.confined += 1
+            T = self._level(T)
             self.prev, self.T = self.T, T
             self.vmap.insert(pcd, self.T)
         self.last_t = t1 if t1 is not None else self.last_t
