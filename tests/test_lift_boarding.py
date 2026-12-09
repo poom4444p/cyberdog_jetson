@@ -107,3 +107,35 @@ def test_the_dog_walks_out_until_its_user_is_clear_of_the_car():
 def pytest_approx(v):
     import pytest
     return pytest.approx(v)
+
+
+def test_the_turn_ends_in_the_middle_of_the_room_beside_the_user():
+    # Equal margin to the right-hand wall and to the user's shoulder, so a
+    # board ~0.15 m off either way touches neither (HIL smoke 12-08: planned
+    # against the wall guard, it ended 0.15 m short, on its user).
+    x, y = lift.TURNED_XY
+    to_wall = y - lift.DOG_HALF_W - Y0
+    to_user = lift.user_gap((x, y), math.pi, lift.USER_XY)
+    assert abs(to_wall - to_user) < 0.02 and to_user >= 0.30
+
+
+def test_a_dog_too_near_its_user_steps_away_from_them():
+    # Round 2, server room (brain frame): dog (46.12, 9.26) facing the doors,
+    # user (45.92, 9.66): its flank on their body.
+    dog, user = (46.12, 9.26), (45.92, 9.66)
+    assert lift.user_gap(dog, math.pi, user) < lift.GAP_MIN
+    to = lift.side_step(dog, math.pi, user)
+    assert to[0] == dog[0] and to[1] < dog[1]                    # across, away from them
+    assert lift.user_gap(to, math.pi, user) >= lift.GAP_AIM - 1e-9
+    assert to[1] - lift.DOG_HALF_W - Y0 >= lift.STEP_WALL       # and off the wall
+
+
+def test_a_side_step_stops_at_the_wall():
+    dog, user = (46.12, 9.0), (45.92, 9.35)
+    to = lift.side_step(dog, math.pi, user)
+    assert to[1] - lift.DOG_HALF_W - Y0 >= lift.STEP_WALL - 1e-9
+    assert to[1] - lift.DOG_HALF_W - Y0 < lift.STEP_WALL + 0.011
+
+
+def test_a_dog_with_room_does_not_step():
+    assert lift.side_step(lift.TURNED_XY, math.pi, lift.USER_XY) == lift.TURNED_XY

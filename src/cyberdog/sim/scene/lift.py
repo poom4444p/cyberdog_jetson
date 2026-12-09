@@ -122,9 +122,12 @@ def follow(user, dog_xy, dog_yaw):
 
 def turned_xy(user):
     """Where the dog ends its turn: beside `user`, on their left facing the
-    doors, TURN_SIDE across and TURN_BACK nearer the doors -- but never nearer
-    the right-hand wall than END_WALL."""
-    return (user[0] + TURN_BACK, max(user[1] - TURN_SIDE, CAR[2] + DOG_HALF_W + END_WALL))
+    doors, TURN_BACK nearer the doors than them, across in the middle of the
+    room between the right-hand wall and their shoulder -- equal margin both
+    sides for a board that stops ~0.15 m off -- but no further from them than
+    TURN_SIDE, and never nearer that wall than END_WALL."""
+    mid = (CAR[2] + user[1] - USER_R) / 2
+    return (user[0] + TURN_BACK, max(mid, user[1] - TURN_SIDE, CAR[2] + DOG_HALF_W + END_WALL))
 
 
 TURNED_XY = turned_xy(USER_XY)
@@ -146,6 +149,40 @@ def turn_path(start=BOARD_XY, user=USER_XY, n=24):
         out.append((cx + a * math.cos(phi), cy + b * math.sin(phi),
                     math.atan2(-b * math.cos(phi), a * math.sin(phi))))
     return out
+
+
+# Closed loop on the gap: after the turn, and again after the ride (a board
+# drifts ~0.1 m standing), the dog's trunk is measured against where its user
+# is (follow) and steps sideways away from them when the gap is under GAP_MIN.
+# Round 2 of the HIL smoke (12-08) ended the turn 0.15 m short and drifted on
+# the ride to 0.40 m centre to centre: its flank on their body for ~2 s.
+GAP_MIN = 0.10                  # m, the trunk to the user's shoulder, at least
+GAP_AIM = 0.15                  # m, what a side step aims for
+STEP_WALL = 0.15                # m, the trunk's side to the car wall a side step keeps
+
+
+def user_gap(dog_xy, dog_yaw, user):
+    """m between the dog's trunk (a box along its heading) and its user's
+    shoulder (a disc of USER_R); negative is overlap."""
+    import math
+    c, s = math.cos(dog_yaw), math.sin(dog_yaw)
+    dx, dy = user[0] - dog_xy[0], user[1] - dog_xy[1]
+    fx, fy = dx * c + dy * s, -dx * s + dy * c
+    return math.hypot(max(abs(fx) - DOG_HALF_L, 0), max(abs(fy) - DOG_HALF_W, 0)) - USER_R
+
+
+def side_step(dog_xy, dog_yaw, user, step=0.01):
+    """Where the dog steps to, across the car (y) away from `user`, for a gap
+    of GAP_AIM -- but no nearer a side wall than STEP_WALL. dog_xy when the
+    gap is already GAP_MIN or more."""
+    x, y = dog_xy
+    if user_gap(dog_xy, dog_yaw, user) >= GAP_MIN:
+        return dog_xy
+    away = -1.0 if y <= user[1] else 1.0
+    lo, hi = CAR[2] + DOG_HALF_W + STEP_WALL, CAR[3] - DOG_HALF_W - STEP_WALL
+    while user_gap((x, y), dog_yaw, user) < GAP_AIM and lo < y + away * step < hi:
+        y += away * step
+    return (x, y)
 
 
 def walk_out(dog_xy, dog_yaw, user, step=0.05):
