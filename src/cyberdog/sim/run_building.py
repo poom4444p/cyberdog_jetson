@@ -1212,6 +1212,7 @@ SWING_PEOPLE = 0.70       # metres, dog centre to a person's predicted centre,
 GLIDE_TOL_M, GLIDE_TOL_YAW = 0.15, 0.20   # m, rad: near enough the end of a glide()
 GLIDE_SETTLE_S = 6.0      # s a board may take, after a glide's line, to get there
 GLIDE_STUCK_M, GLIDE_STUCK_S = 0.03, 1.0  # m in s: less headway is a board that will get no nearer
+SQUARE_TOL, SQUARE_S = 0.05, 4.0           # rad, s: square up to the car before walking in (Run.square_up)
 HOLD_TURN_S = 3.0         # seconds a turn that would put the person on the handle
                           # into a wall (closer than HANDLER_R) is held, when no
                           # eased or sideways version avoids it, before the
@@ -4745,6 +4746,21 @@ class Run:
             self.step_crowd()
             self.frame()
 
+    def square_up(self, yaw, z):
+        """Stand turning on the spot until the heading is within SQUARE_TOL of
+        `yaw`, SQUARE_S at most. A board lags a scripted pivot: it set off
+        for the car 0.4-0.6 rad off straight, its user trailed the slant and
+        stood 0.2 m south of plan, beside a dog that ends its turn where it
+        does (HIL smoke 12-09, 9 rounds)."""
+        xy = self.robot.get_pose()[:2]
+        for _ in range(int(SQUARE_S / self.robot.CONTROL_DT)):
+            if abs(wrap(yaw - self.robot.get_pose()[2])) <= SQUARE_TOL:
+                break
+            self.handle_wait()
+            self.robot.place(xy, yaw, z=z)
+            self.step_crowd()
+            self.frame()
+
     def face(self, point):
         """Turn to look at a point on the map, walking the turn."""
         x, y, yaw = self.robot.get_pose()
@@ -4778,6 +4794,7 @@ class Run:
         # swings them into the car's walls. See lift.BOARD_XY.
         self.user_follow = None
         self.face(lift.BOARD_XY)
+        self.square_up(0.0, z_from)
         self.glide(lift.BOARD_XY, 0.0, z_from)
         self.say("Turning around. Please turn to your right on the spot, "
                  "and keep hold of the handle.")
