@@ -94,7 +94,7 @@ def test_the_dog_walks_out_until_its_user_is_clear_of_the_car():
     user = lift.USER_XY
     end = lift.turned_xy(user)
     out = lift.walk_out(end, math.pi, user)
-    assert out[1] <= end[1] and out[0] < X0                     # out, west
+    assert out[1] == end[1] and out[0] < X0                     # straight out, west
     # Walk it again to see where the user is when the dog stops there.
     u, x = user, end[0]
     while x > out[0] + 1e-9:
@@ -128,7 +128,16 @@ def test_the_turn_end_keeps_out_of_the_boards_guard_band():
 def test_walking_out_edges_away_from_the_user_and_never_towards_them():
     # Round 4, server room (brain frame): dog (46.10, 9.15) beside user (45.95, 9.65).
     dog, user = (46.10, 9.15), (45.95, 9.65)
-    out = lift.walk_out(dog, math.pi, user)
-    assert out[1] < dog[1] and out[1] >= Y0 + lift.DOG_HALF_W + lift.END_WALL - 1e-9
-    far = (46.10, 8.95)
-    assert lift.walk_out(far, math.pi, user)[1] == far[1]
+    past = lift.pass_xy(dog, user)
+    assert past[1] < dog[1] and past[1] >= Y0 + lift.DOG_HALF_W + lift.END_WALL - 1e-9
+    # ...until the trunk is past them, still beside them on the way.
+    assert past[0] + lift.DOG_HALF_L <= user[0] - lift.USER_R
+    assert lift.user_gap(past, math.pi, user) > lift.user_gap(dog, math.pi, user)
+    assert lift.pass_xy((46.10, 8.95), user) is None
+
+
+def test_after_passing_the_user_the_dog_walks_back_to_its_own_line():
+    # Round 5 (12-09): out edged over to y 8.95, the exit turn swung the user
+    # into the corridor's south wall (room 204, room 303).
+    dog, user = (46.10, 9.15), (45.95, 9.65)
+    assert lift.walk_out(dog, math.pi, user)[1] == dog[1]

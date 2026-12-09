@@ -156,6 +156,7 @@ def turn_path(start=BOARD_XY, user=USER_XY, n=24):
 # (HIL smoke 12-09: asked one, it walked 0.08 m forward instead). Run.lift_gap
 # logs it after the turn and when the doors open; under GAP_MIN is flagged.
 GAP_MIN = 0.20                  # m, the trunk to the user's shoulder, in the brain's frame
+PASS_CLEAR = 0.10               # m, the dog's rear past its user's front before it edges back
 
 
 def user_gap(dog_xy, dog_yaw, user):
@@ -180,20 +181,30 @@ def out_y(dog_y, user):
 
 
 def walk_out(dog_xy, dog_yaw, user, step=0.05):
-    """Where the dog has walked to, out (west, edging away from its user:
-    out_y) from dog_xy, once the
+    """Where the dog has walked to, straight out (west) from dog_xy -- by way
+    of pass_xy, edged away from its user -- once the
     person on the handle is out of the car (user_out) -- OUT_MAX at most.
     Worked out before it moves, so the way out can be watched for people
     first (run_building.exit_wait): the scripted walk does not look."""
     import math
     x, y = dog_xy
-    y_out = out_y(y, user)
     walked = 0.0
     while not user_out(user) and walked < OUT_MAX:
         x -= step
         walked += step
         user = follow(user, (x, y), math.pi)
-    return (x, y_out)
+    return (x, y)
+
+
+def pass_xy(dog_xy, user):
+    """Where the dog edges to on the way out, away from its user (out_y), until
+    its trunk is past them: its rear PASS_CLEAR west of their front. From
+    there it walks back to its own line (walk_out): a dog that stayed edged
+    over turned out of the car with them swung into the corridor's south wall
+    (HIL smoke 12-09, room 204 / room 303). None when there is no edging."""
+    if user is None or out_y(dog_xy[1], user) == dog_xy[1]:
+        return None
+    return (min(dog_xy[0], user[0] - USER_R - DOG_HALF_L - PASS_CLEAR), out_y(dog_xy[1], user))
 
 
 def user_out(user):

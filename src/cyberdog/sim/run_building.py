@@ -4834,6 +4834,9 @@ class Run:
         out = (min(out[0], lift.WAIT_XY[0]), out[1])
         spot, heading = self.exit_spot(to_floor, onward, base=out)
         self.exit_wait(to_floor, spot, heading)
+        past = lift.pass_xy((x, y), self.user_follow)
+        if past is not None:               # edged away from them while passing them
+            self.glide(past, math.pi, z1)
         self.glide(out, math.pi, z1)
         print(f"    LIFT out: walked straight out to ({out[0]:.2f}, {out[1]:.2f}), user "
               f"{'clear' if lift.user_out(self.user_follow) else 'NOT clear'} of the car")
