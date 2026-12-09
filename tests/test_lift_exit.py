@@ -87,3 +87,21 @@ def test_the_car_does_not_wait_for_somebody_walking_away_or_standing():
     x0, y0 = lift.WAIT_XY
     assert not rb.crossing_exit(Walker(x0 - 3.0, y0 - 1.0, -0.8, 0.0), way_out())
     assert not rb.crossing_exit(Walker(x0 - 1.0, y0, 0.0, 0.0, moving=False), way_out())
+
+
+def test_a_corner_is_turned_where_a_board_stopping_short_still_has_room():
+    # HIL smoke 12-09, room 204: out at (44.12, 9.2), the spot was at the edge
+    # of HANDLER_ROOM, the board turned ~0.12 m short of it and swung its user
+    # into the corridor's south wall. Room from GLIDE_TOL_M short of it too.
+    for place in ("room 204", "room 303"):
+        run, leg = run_and_leg(place)
+        base = (44.12, 9.2)
+        (x, y), heading = run.exit_spot(leg.floor, leg.points, base=base)
+        live = run.clearance(leg.floor)
+        turn = rb.wrap(heading - math.pi)
+        d = math.dist((x, y), base)
+        sx = base[0] + (x - base[0]) * max(d - rb.GLIDE_TOL_M, 0) / d
+        sy = base[1] + (y - base[1]) * max(d - rb.GLIDE_TOL_M, 0) / d
+        for px, py in ((x, y), (sx, sy)):
+            assert min(run.handler_room(live, px, py, math.pi + turn * k / 8)
+                       for k in range(9)) >= rb.HANDLER_ROOM

@@ -4900,16 +4900,27 @@ class Run:
             return (x0, y0), math.pi
         live = self.clearance(floor)
         ux, uy = math.cos(heading), math.sin(heading)
-        best = None
+        best, fit = None, None
         for d in EXIT_SHIFT:
             x, y = x0 + d * ux, y0 + d * uy
             if live(x, y) < ROBOT_R:
                 break
             room = min(self.handler_room(live, x, y, math.pi + turn * k / 8) for k in range(9))
-            if room >= HANDLER_ROOM:
+            # ...and from where a board may stop short of it (settle's
+            # GLIDE_TOL_M): picked at the edge of HANDLER_ROOM, the board
+            # turned 0.1-0.15 m short and swung its user into the corridor's
+            # south wall (HIL smoke 12-09, room 204 / room 303).
+            short = max(d - GLIDE_TOL_M, 0.0)
+            room_short = min(self.handler_room(live, x0 + short * ux, y0 + short * uy,
+                                               math.pi + turn * k / 8) for k in range(9))
+            if min(room, room_short) >= HANDLER_ROOM:
                 return (x, y), heading
+            if fit is None and room >= HANDLER_ROOM:
+                fit = (x, y)
             if best is None or room > best[0]:
                 best = (room, (x, y))
+        if fit is not None:
+            return fit, heading
         return (best[1] if best else (x0, y0)), heading
 
     @staticmethod
