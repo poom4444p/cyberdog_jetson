@@ -190,6 +190,10 @@ class MapFix:
             self.corr.pop(id(self.field), None)     # lost: start again from the board's
             self.carry = None
             self.resets += 1
+            if self.resets == 1 or self.resets % 25 == 0:
+                print(f"    map fix reset #{self.resets} at ({cx:.2f}, {cy:.2f}), scan {self.n}: "
+                      f"wanted {math.hypot(*at_dog):.2f} m / {math.degrees(nth):+.1f} deg "
+                      f"from C ({tx:+.2f}, {ty:+.2f}, {math.degrees(th):+.1f} deg)")
             return p
         self.over = 0
         self.used += 1
