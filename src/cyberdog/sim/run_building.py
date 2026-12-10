@@ -240,6 +240,8 @@ BLOCK_AHEAD = 2.5         # m ahead of the dog the thing in the way is looked fo
 BLOCK_HALF = 0.30         # m either side of it, along the way, closed on the map
 BLOCK_SPAN = 2.5          # m either side of the way, across it, closed with it
 MAX_REROUTES = 3          # other ways tried on one trip before stopping
+DOOR_FIT_SPAN = 0.9       # m either side of a door's axis closed when it is too
+                          # narrow for the user: the door (1.2 m) and its jambs
 ASK_NEAR = 1.5            # m: no way round, and the thing in the way this near: stop and ask
 APPROACH_LAT = 0.9        # m either side of the dog's line that counts as in the way
 # Something inside the LiDAR's minimum range ahead. The rays start at the
@@ -1214,6 +1216,32 @@ GLIDE_TOL_M, GLIDE_TOL_YAW = 0.15, 0.20   # m, rad: near enough the end of a gli
 GLIDE_SETTLE_S = 6.0      # s a board may take, after a glide's line, to get there
 GLIDE_STUCK_M, GLIDE_STUCK_S = 0.03, 1.0  # m in s: less headway is a board that will get no nearer
 SQUARE_TOL, SQUARE_S = 0.05, 4.0           # rad, s: square up to the car before walking in (Run.square_up)
+# A door the user cannot get through. The dog fits gaps its user does not: the
+# physics lab's first door (floor 3, obstacles.DOOR_LEAVES) is left half open,
+# 45 degrees into the room, and leaves 0.85 m between the leaf and the north
+# jamb -- on a slant. The dog threaded it; on the rigid handle the user cannot
+# follow a slant, and was walked into the jamb or the wing wall in all three
+# runs of round DV (12-09). So before a room's door the dog asks: is there a
+# straight way in, along the door's axis, with HANDLER_ROOM round the user
+# from walls (DOOR_FIT_WALL, the jambs) and from anything the LiDAR has found,
+# from the door's near side until the user is through and HANDLER_ROOM past
+# it? No such line for DOOR_FIT_S: "too narrow for you", and the trip is
+# planned again with that door closed (find_another_way) -- every room has two.
+DOOR_FIT_NEAR = 1.6       # m from a room's door_xy: a gate this near it is that
+                          # room's door (corridor pinches are judged as now)
+DOOR_FIT_JAMB = 0.85      # m either side of a doorway's middle that is wall...
+DOOR_FIT_DEPTH = 1.0      # ...and the most it is deep: a room's other door
+DOOR_FIT_IN = HANDLER_BEHIND + HANDLER_ROOM   # m past the far side that must be clear
+DOOR_FIT_WALL = HANDLER_R + 0.05   # m from the user's centre to a jamb: a 1.2 m door
+                          # leaves 0.35 on its axis, so HANDLER_ROOM itself is
+                          # decided by the map's 5 cm cells (selftest of all 119
+                          # gates on every route: least 0.35)
+DOOR_FIT_OFF = 0.6        # m either side of the axis the straight line is looked for
+DOOR_FIT_STEP = 0.05      # m between the points tested, along and across
+DOOR_FIT_COMMIT = 0.0     # m along the axis (the near side) after which it is going
+                          # through: judged from FUNNEL_D before it (door_ahead) to here
+DOOR_FIT_S = 1.5          # s of no straight way before it is believed: a person
+                          # standing in it, or one tick's shadow, is not a door
 HOLD_TURN_S = 3.0         # seconds a turn that would put the person on the handle
                           # into a wall (closer than HANDLER_R) is held, when no
                           # eased or sideways version avoids it, before the
@@ -1557,19 +1585,67 @@ class Leg(NamedTuple):
     transit: Transit = None     # choose_transit's answer, when `via` is set
 
 
-def close_spot(router, floor, xy, yaw):
+def close_spot(router, floor, xy, yaw, span=BLOCK_SPAN):
     """Close the way at `xy` on `floor`'s planning grid, for the rest of the
     trip: a strip BLOCK_HALF either side of it along the dog's heading `yaw`
-    and BLOCK_SPAN either side across, wall to wall in any corridor, so the
-    next plan cannot squeeze back past it. See ASK_S."""
+    and `span` (BLOCK_SPAN) either side across, wall to wall in any corridor,
+    so the next plan cannot squeeze back past it. See ASK_S. A doorway too
+    narrow for the user closes only itself (DOOR_FIT_SPAN): the corridor in
+    front of it is the way to the room's other door."""
     g = router.plan_grids[floor]
     c, s = math.cos(yaw), math.sin(yaw)
     res = g.resolution / 2.0
     for a in np.arange(-BLOCK_HALF, BLOCK_HALF + 1e-9, res):
-        for b in np.arange(-BLOCK_SPAN, BLOCK_SPAN + 1e-9, res):
+        for b in np.arange(-span, span + 1e-9, res):
             r, col = g.world_to_grid(xy[0] + a * c - b * s, xy[1] + a * s + b * c)
             if 0 <= r < g.grid.shape[0] and 0 <= col < g.grid.shape[1]:
                 g.grid[r, col] = 100
+
+
+def door_fit(entry, exit_, axis, wall_at, detected_at):
+    """Metres to spare for the person on the handle on the best straight way
+    through a doorway (see DOOR_FIT_IN): along lines parallel to its `axis`,
+    up to DOOR_FIT_OFF either side, from `entry` to DOOR_FIT_IN past `exit_`,
+    the least of (wall_at - DOOR_FIT_WALL) and (detected_at - HANDLER_ROOM)
+    on the best line. Under zero, the user does not fit."""
+    ux, uy = axis
+    nx, ny = -uy, ux
+    depth = (exit_[0] - entry[0]) * ux + (exit_[1] - entry[1]) * uy
+    along = np.arange(0.0, depth + DOOR_FIT_IN + 1e-9, DOOR_FIT_STEP)
+    best = -INF
+    for o in np.arange(-DOOR_FIT_OFF, DOOR_FIT_OFF + 1e-9, DOOR_FIT_STEP):
+        worst = INF
+        for s in along:
+            x, y = entry[0] + ux * s + nx * o, entry[1] + uy * s + ny * o
+            worst = min(worst, wall_at(x, y) - DOOR_FIT_WALL,
+                        detected_at(x, y) - HANDLER_ROOM)
+            if worst <= best:
+                break                       # no better than a line already found
+        best = max(best, worst)
+    return best
+
+
+def room_door_gates(gates, locations, floor, wall_at):
+    """The gates of `gates` that are a room's door: within DOOR_FIT_NEAR of the
+    door_xy of a place on `floor` that is behind one (xy is not door_xy), or a
+    doorway in a wall -- wall DOOR_FIT_JAMB either side of its middle, and no
+    deeper than DOOR_FIT_DEPTH (a room's second door). Not a corridor pinch
+    between furniture (the floor-1 wing's vending | cabinet, 2 m deep with the
+    grid's inflation): what is beyond that is gone round as before."""
+    doors = [tuple(e["door_xy"]) for entries in locations.values() for e in entries
+             if e["floor"] == floor and e.get("door_xy")
+             and tuple(e["door_xy"]) != tuple(e["xy"])]
+    out = []
+    for g in gates:
+        (ex, ey), (xx, xy_), (ux, uy) = g
+        depth = (xx - ex) * ux + (xy_ - ey) * uy
+        mx, my = (ex + xx) / 2.0, (ey + xy_) / 2.0
+        in_wall = (depth <= DOOR_FIT_DEPTH
+                   and wall_at(mx - uy * DOOR_FIT_JAMB, my + ux * DOOR_FIT_JAMB) < 0.05
+                   and wall_at(mx + uy * DOOR_FIT_JAMB, my - ux * DOOR_FIT_JAMB) < 0.05)
+        if in_wall or any(math.dist(g[0], d) < DOOR_FIT_NEAR for d in doors):
+            out.append(g)
+    return out
 
 
 def no_other_way(router, floor, spot, yaw, here, goal, stops=None):
@@ -1880,7 +1956,7 @@ class Run:
                              "python -m cyberdog.sim.scene.build_scene --building")
         self.tracker = Tracker(self.robot.CONTROL_DT)
         self.waiting_for = None        # the track being yielded to, if any
-        self.reroute = None            # (floor, (x, y), yaw) of the spot to close: see ASK_S
+        self.reroute = None            # (floor, (x, y), yaw[, span]) of the spot to close: see ASK_S
         self.only_way = {}             # see only_way_here
         self.trip_rest = None          # the stops still to go, set by main: see no_other_way
         self.passing = None            # where the person being gone round stands
@@ -3371,6 +3447,18 @@ class Run:
         self.reroute = (floor, blocked_point(points, pose), pose[2])
         self.gave_up = ("blocked", why + f", then {ASK_S:.0f} s asking")
 
+    def door_too_narrow(self, floor, door, spare):
+        """A room's door with no straight way in for the person on the handle
+        (door_fit): say so, and end the leg for main to close that door only
+        (DOOR_FIT_SPAN) and plan the rest again -- by the room's other door."""
+        entry, exit_, (ux, uy) = door[0], door[1], door[2]
+        self.robot.set_velocity(0.0, 0.0, 0.0)
+        self.say("This door is too narrow for you. Finding another way.")
+        mid = ((entry[0] + exit_[0]) / 2.0, (entry[1] + exit_[1]) / 2.0)
+        self.reroute = (floor, mid, math.atan2(uy, ux), DOOR_FIT_SPAN)
+        self.gave_up = ("too narrow", f"door at ({entry[0]:.1f}, {entry[1]:.1f}): no straight "
+                        f"way in for the user ({spare:+.2f} m) for {DOOR_FIT_S:.1f} s")
+
     def wait_for(self, person, xy, yaw):
         """Stand still for `person`, and hold on to them: see yield_to.
 
@@ -3855,6 +3943,11 @@ class Run:
         i = 1 if len(waypoints) > 1 else 0
         said = set()
         gates = self.router.gates(floor, waypoints)
+        # The doors into rooms, judged for the user's width: see DOOR_FIT_IN.
+        # Not on the way into the lift: the car is lift.py's.
+        fit_gates = [] if to_lift else room_door_gates(gates, self.router.locations, floor,
+                                                             self.clearance(floor).wall_at)
+        door_unfit = 0                       # ticks with no straight way in for the user
         if self.fg is not None:
             self.fg.drop_pending()
             if self.puddle_n:
@@ -4561,6 +4654,24 @@ class Run:
                 self.find_another_way(floor, live.points, (x, y, yaw), why)
                 self.gave_up = ("blocked", why)
                 return False, n
+            # A room's door the user does not fit through: stand, and after
+            # DOOR_FIT_S, say so and take another way (see DOOR_FIT_IN).
+            fit_door = self.door_ahead(fit_gates, (x, y)) if fit_gates else None
+            if fit_door is not None and fit_door[3] < DOOR_FIT_COMMIT:
+                spare = door_fit(fit_door[0], fit_door[1], fit_door[2],
+                                 live.wall_at, live.detected_at)
+                door_unfit = door_unfit + 1 if spare < 0.0 else 0
+                if door_unfit == 1:
+                    print(f"    DOOR FIT at ({x:.2f},{y:.2f}): door "
+                          f"({fit_door[0][0]:.2f},{fit_door[0][1]:.2f}) no straight way "
+                          f"in for the user, {spare:+.2f} m")
+                if door_unfit:
+                    cmd = (0.0, 0.0, 0.0)          # stand and look
+                if door_unfit >= DOOR_FIT_S * FPS:
+                    self.door_too_narrow(floor, fit_door, spare)
+                    return False, n
+            else:
+                door_unfit = 0
             # Last: the person on the handle overrules everything above.
             self.handle_tick()
             cmd = self.mux.apply(cmd, self.robot.MAX_V)
@@ -5375,8 +5486,8 @@ def main():
             if not ok and run.reroute is not None and reroutes < MAX_REROUTES:
                 # Blocked, asked, still blocked: that way is closed for this
                 # trip, and the rest is planned again from here (see ASK_S).
-                rfloor, spot, ryaw = run.reroute
-                close_spot(router, rfloor, spot, ryaw)
+                rfloor, spot, ryaw, *span = run.reroute
+                close_spot(router, rfloor, spot, ryaw, *span)
                 reroutes += 1
                 here = run.robot.get_pose()[:2]
                 try:
