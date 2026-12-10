@@ -1240,8 +1240,16 @@ DOOR_FIT_OFF = 0.6        # m either side of the axis the straight line is looke
 DOOR_FIT_STEP = 0.05      # m between the points tested, along and across
 DOOR_FIT_COMMIT = 0.0     # m along the axis (the near side) after which it is going
                           # through: judged from FUNNEL_D before it (door_ahead) to here
-DOOR_FIT_S = 1.5          # s of no straight way before it is believed: a person
-                          # standing in it, or one tick's shadow, is not a door
+DOOR_FIT_S = 1.5          # s of no straight way before it is believed: one
+                          # tick's shadow is not a door
+# Only the building and what stands in it for good decide a door: a person
+# stood in the doorway is waited for like anywhere else, not a door closed for
+# the trip. Room 303 (round DW, r2): somebody paused 0.6 s in its only door,
+# the still field had them, "too narrow" -- and with one door, no route on.
+# So person-sized tracks (MIN_RADIUS..SMALL_R) are taken out of the field the
+# door is judged on, DOOR_FIT_PAD round them; and a door whose closing would
+# leave no way on (no_other_way) is never refused: the dog goes on as before.
+DOOR_FIT_PAD = 0.15       # m round a person's radius not counted against a door
 HOLD_TURN_S = 3.0         # seconds a turn that would put the person on the handle
                           # into a wall (closer than HANDLER_R) is held, when no
                           # eased or sideways version avoids it, before the
@@ -1602,6 +1610,23 @@ def close_spot(router, floor, xy, yaw, span=BLOCK_SPAN):
                 g.grid[r, col] = 100
 
 
+def without_people(detected_at, tracks):
+    """`detected_at` with person-sized tracks taken out (see DOOR_FIT_PAD): a
+    reading the nearest thing to which could be a person -- no further from
+    the point than the person's edge, DOOR_FIT_PAD out -- reads INF."""
+    people = [(t.x, t.y, t.r + DOOR_FIT_PAD) for t in tracks
+              if MIN_RADIUS <= t.r <= SMALL_R]
+    if not people:
+        return detected_at
+
+    def at(x, y):
+        d = detected_at(x, y)
+        if any(math.hypot(x - px, y - py) - pr <= d for px, py, pr in people):
+            return INF
+        return d
+    return at
+
+
 def door_fit(entry, exit_, axis, wall_at, detected_at):
     """Metres to spare for the person on the handle on the best straight way
     through a doorway (see DOOR_FIT_IN): along lines parallel to its `axis`,
@@ -1648,16 +1673,16 @@ def room_door_gates(gates, locations, floor, wall_at):
     return out
 
 
-def no_other_way(router, floor, spot, yaw, here, goal, stops=None):
+def no_other_way(router, floor, spot, yaw, here, goal, stops=None, span=BLOCK_SPAN):
     """Would closing the way at `spot` (close_spot) leave no way on from
     `here`? With `stops` (the rest of the trip), the question main's reroute
     asks: does plan_stops still find them -- by the stairs, say, when the way
     to the lift is closed. Without, a route on `floor` to `goal`. The grid is
-    left as it was. See ONLY_WAY_S."""
+    left as it was. `span` as close_spot's. See ONLY_WAY_S."""
     g = router.plan_grids[floor]
     saved = g.grid.copy()
     try:
-        close_spot(router, floor, spot, yaw)
+        close_spot(router, floor, spot, yaw, span)
         if stops is None:
             return router.walk_m(floor, tuple(here), tuple(goal)) is None
         try:
@@ -3447,6 +3472,18 @@ class Run:
         self.reroute = (floor, blocked_point(points, pose), pose[2])
         self.gave_up = ("blocked", why + f", then {ASK_S:.0f} s asking")
 
+    def door_only_way(self, floor, door, here, goal):
+        """Would closing `door` (DOOR_FIT_SPAN) leave no way on? Then it is not
+        refused: see DOOR_FIT_PAD."""
+        entry, exit_, (ux, uy) = door[0], door[1], door[2]
+        mid = ((entry[0] + exit_[0]) / 2.0, (entry[1] + exit_[1]) / 2.0)
+        alone = no_other_way(self.router, floor, mid, math.atan2(uy, ux), here, goal,
+                             self.trip_rest, span=DOOR_FIT_SPAN)
+        if alone:
+            print(f"    DOOR FIT door ({entry[0]:.2f},{entry[1]:.2f}) is the only way on: "
+                  f"going on")
+        return alone
+
     def door_too_narrow(self, floor, door, spare):
         """A room's door with no straight way in for the person on the handle
         (door_fit): say so, and end the leg for main to close that door only
@@ -3948,6 +3985,7 @@ class Run:
         fit_gates = [] if to_lift else room_door_gates(gates, self.router.locations, floor,
                                                              self.clearance(floor).wall_at)
         door_unfit = 0                       # ticks with no straight way in for the user
+        door_only = set()                    # doors that are the only way on: not refused
         if self.fg is not None:
             self.fg.drop_pending()
             if self.puddle_n:
@@ -4657,9 +4695,11 @@ class Run:
             # A room's door the user does not fit through: stand, and after
             # DOOR_FIT_S, say so and take another way (see DOOR_FIT_IN).
             fit_door = self.door_ahead(fit_gates, (x, y)) if fit_gates else None
+            if fit_door is not None and fit_door[0] in door_only:
+                fit_door = None
             if fit_door is not None and fit_door[3] < DOOR_FIT_COMMIT:
                 spare = door_fit(fit_door[0], fit_door[1], fit_door[2],
-                                 live.wall_at, live.detected_at)
+                                 live.wall_at, without_people(live.detected_at, tracks))
                 door_unfit = door_unfit + 1 if spare < 0.0 else 0
                 if door_unfit == 1:
                     print(f"    DOOR FIT at ({x:.2f},{y:.2f}): door "
@@ -4668,8 +4708,12 @@ class Run:
                 if door_unfit:
                     cmd = (0.0, 0.0, 0.0)          # stand and look
                 if door_unfit >= DOOR_FIT_S * FPS:
-                    self.door_too_narrow(floor, fit_door, spare)
-                    return False, n
+                    if self.door_only_way(floor, fit_door, (x, y), waypoints[-1]):
+                        door_only.add(fit_door[0])
+                        door_unfit = 0
+                    else:
+                        self.door_too_narrow(floor, fit_door, spare)
+                        return False, n
             else:
                 door_unfit = 0
             # Last: the person on the handle overrules everything above.

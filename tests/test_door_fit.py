@@ -120,3 +120,50 @@ def test_too_narrow_is_said_and_asks_for_another_way():
     floor, mid, yaw, span = run.reroute
     assert floor == 3 and span == rb.DOOR_FIT_SPAN and abs(abs(yaw) - math.pi) < 1e-9
     assert run.gave_up[0] == "too narrow"
+
+
+class Person:
+    def __init__(self, x, y, r=0.25):
+        self.x, self.y, self.r = x, y, r
+
+
+def test_a_person_standing_in_the_door_does_not_close_it(floor3):
+    # Room 303, round DW r2: somebody paused in the doorway, the still field
+    # had them, and the door was refused. A person is waited for, not a door.
+    _, gates, live = floor3
+    entry, exit_, _ = gates[0]
+    p = Person((entry[0] + exit_[0]) / 2, entry[1])
+    at = lambda x, y: math.hypot(x - p.x, y - p.y) - p.r
+    assert rb.door_fit(*gates[0], live.wall_at, at) < 0.0
+    assert rb.door_fit(*gates[0], live.wall_at, rb.without_people(at, [p])) >= 0.0
+
+
+def test_the_leaf_is_still_judged_with_people_about(floor3):
+    _, gates, live = floor3
+    far = Person(30.0, 20.0)
+    big = Person(gates[0][0][0], gates[0][0][1], r=0.8)        # not person-sized
+    assert rb.door_fit(*gates[0], live.wall_at, rb.without_people(leaf_at, [far, big])) < 0.0
+
+
+def test_the_only_door_of_a_room_is_never_refused():
+    # Room 303 has one door: closing it leaves no way on, so the dog goes on.
+    router = BuildingRouter(allow_stairs=False)
+    _, legs, _ = rb.plan_stops(router, [("room 303", None)])
+    leg = legs[-1]
+    live = LiveClearance(leg.floor)
+    gates = rb.room_door_gates(router.gates(leg.floor, leg.points), router.locations,
+                               leg.floor, live.wall_at)
+    assert gates
+    run = rb.Run.__new__(rb.Run)
+    run.router, run.trip_rest = router, [("room 303", None)]
+    here = leg.points[0]
+    assert run.door_only_way(leg.floor, gates[-1], here, leg.points[-1])
+
+
+def test_the_physics_lab_door_is_not_the_only_way(floor3):
+    router = BuildingRouter(allow_stairs=False)
+    _, gates, _ = floor3
+    run = rb.Run.__new__(rb.Run)
+    run.router, run.trip_rest = router, [("physics lab", None)]
+    _, legs, _ = rb.plan_stops(router, [("physics lab", None)], start=(3, START))
+    assert not run.door_only_way(3, gates[0], START, legs[0].points[-1])
