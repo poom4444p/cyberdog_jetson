@@ -84,6 +84,8 @@ GONE_S = 1.0              # seconds with nothing in sight before what was there 
 WAIT_S = 1.5              # held at the lift doors, and while auto-confirming
 ANNOUNCE_R = 2.5          # metres out that a checkpoint's line is spoken
 STEP_V = 0.4              # m/s in and out of the car -- slower than corridor pace
+LIFT_TURN_V = 0.2         # m/s round the user in the car (lift.turn_path): a walk
+                          # they can turn on the spot with, holding the handle
 # Out of the lift with the way on round a corner. The dog leaves the car facing
 # out, its user behind it in the car; turning the corner while walking, the turn
 # would swing them into the car, so it was eased into walking on: out of the
@@ -93,6 +95,7 @@ STEP_V = 0.4              # m/s in and out of the car -- slower than corridor pa
 # turns slowly where there is room for the person to come round with it.
 EXIT_TURN_MIN = math.radians(35)  # less than this off straight out: the leg turns as it walks
 EXIT_TURN_W = 0.5         # rad/s: the turn, scripted, slow enough to follow on a handle
+EXIT_LOOK_M = 2.0         # m along the leg out of the lift that the exit turn faces
 EXIT_SHIFT = (0.0, 0.15, 0.3, 0.45, 0.6, 0.75)   # m from WAIT_XY towards the way on
 # Out of the lift, the dog and its user leave together and clear the door
 # before anything stops them. Out of the floor-3 lift for the server room the
@@ -237,6 +240,8 @@ BLOCK_AHEAD = 2.5         # m ahead of the dog the thing in the way is looked fo
 BLOCK_HALF = 0.30         # m either side of it, along the way, closed on the map
 BLOCK_SPAN = 2.5          # m either side of the way, across it, closed with it
 MAX_REROUTES = 3          # other ways tried on one trip before stopping
+DOOR_FIT_SPAN = 0.9       # m either side of a door's axis closed when it is too
+                          # narrow for the user: the door (1.2 m) and its jambs
 ASK_NEAR = 1.5            # m: no way round, and the thing in the way this near: stop and ask
 APPROACH_LAT = 0.9        # m either side of the dog's line that counts as in the way
 # Something inside the LiDAR's minimum range ahead. The rays start at the
@@ -1210,6 +1215,41 @@ SWING_PEOPLE = 0.70       # metres, dog centre to a person's predicted centre,
 GLIDE_TOL_M, GLIDE_TOL_YAW = 0.15, 0.20   # m, rad: near enough the end of a glide()
 GLIDE_SETTLE_S = 6.0      # s a board may take, after a glide's line, to get there
 GLIDE_STUCK_M, GLIDE_STUCK_S = 0.03, 1.0  # m in s: less headway is a board that will get no nearer
+SQUARE_TOL, SQUARE_S = 0.05, 4.0           # rad, s: square up to the car before walking in (Run.square_up)
+# A door the user cannot get through. The dog fits gaps its user does not: the
+# physics lab's first door (floor 3, obstacles.DOOR_LEAVES) is left half open,
+# 45 degrees into the room, and leaves 0.85 m between the leaf and the north
+# jamb -- on a slant. The dog threaded it; on the rigid handle the user cannot
+# follow a slant, and was walked into the jamb or the wing wall in all three
+# runs of round DV (12-09). So before a room's door the dog asks: is there a
+# straight way in, along the door's axis, with HANDLER_ROOM round the user
+# from walls (DOOR_FIT_WALL, the jambs) and from anything the LiDAR has found,
+# from the door's near side until the user is through and HANDLER_ROOM past
+# it? No such line for DOOR_FIT_S: "too narrow for you", and the trip is
+# planned again with that door closed (find_another_way) -- every room has two.
+DOOR_FIT_NEAR = 1.6       # m from a room's door_xy: a gate this near it is that
+                          # room's door (corridor pinches are judged as now)
+DOOR_FIT_JAMB = 0.85      # m either side of a doorway's middle that is wall...
+DOOR_FIT_DEPTH = 1.0      # ...and the most it is deep: a room's other door
+DOOR_FIT_IN = HANDLER_BEHIND + HANDLER_ROOM   # m past the far side that must be clear
+DOOR_FIT_WALL = HANDLER_R + 0.05   # m from the user's centre to a jamb: a 1.2 m door
+                          # leaves 0.35 on its axis, so HANDLER_ROOM itself is
+                          # decided by the map's 5 cm cells (selftest of all 119
+                          # gates on every route: least 0.35)
+DOOR_FIT_OFF = 0.6        # m either side of the axis the straight line is looked for
+DOOR_FIT_STEP = 0.05      # m between the points tested, along and across
+DOOR_FIT_COMMIT = 0.0     # m along the axis (the near side) after which it is going
+                          # through: judged from FUNNEL_D before it (door_ahead) to here
+DOOR_FIT_S = 1.5          # s of no straight way before it is believed: one
+                          # tick's shadow is not a door
+# Only the building and what stands in it for good decide a door: a person
+# stood in the doorway is waited for like anywhere else, not a door closed for
+# the trip. Room 303 (round DW, r2): somebody paused 0.6 s in its only door,
+# the still field had them, "too narrow" -- and with one door, no route on.
+# So person-sized tracks (MIN_RADIUS..SMALL_R) are taken out of the field the
+# door is judged on, DOOR_FIT_PAD round them; and a door whose closing would
+# leave no way on (no_other_way) is never refused: the dog goes on as before.
+DOOR_FIT_PAD = 0.15       # m round a person's radius not counted against a door
 HOLD_TURN_S = 3.0         # seconds a turn that would put the person on the handle
                           # into a wall (closer than HANDLER_R) is held, when no
                           # eased or sideways version avoids it, before the
@@ -1497,14 +1537,15 @@ def lift_approach(pts, says):
     velocity controller used to drive the dog through the open face and park it
     in the shaft -- before the lift had been called, and with a scripted "walk
     in" afterwards that had nowhere left to walk. Drop the checkpoints in the
-    doorway and end at the standoff; the handover happens there and lift_ride
-    walks the last metre in. The final announcement ("take the lift") comes
+    doorway and end at the standoff, level with where the dog stops in the car
+    (lift.ENTRY_XY); the handover happens there and lift_ride walks the last
+    metres in, straight. The final announcement ("take the lift") comes
     with it, because it is still the last thing said on this leg.
     """
     keep = [k for k, p in enumerate(pts) if not lift.in_doorway(p)]
     if keep and keep[-1] == len(pts) - 1:      # handed over outside already
         return pts, says
-    return ([pts[k] for k in keep] + [lift.WAIT_XY],
+    return ([pts[k] for k in keep] + [lift.ENTRY_XY],
             [says[k] for k in keep] + [says[-1]])
 
 
@@ -1522,6 +1563,25 @@ def lift_departure(pts, says):
             [says[0]] + [says[k] for k in keep])
 
 
+def lift_pickup(pts, says, xy, near=0.8):
+    """The leg out of the lift, picked up again where the dog stands once out.
+
+    It walks straight out until its user is clear of the car (lift.walk_out),
+    ~1 m past lift.WAIT_XY, and the leg's first checkpoints are then at its
+    side or behind it: aimed at, they turned it 90 deg north and back west
+    again outside the doors -- its user swung into the corridor's south wall
+    (HIL smoke 12-09, room 204 / room 303). Drop the leading checkpoints
+    within `near` m of it, the last one kept, and start the leg at `xy`; their
+    announcements go with the first one kept."""
+    k = 1
+    while k < len(pts) - 1 and math.dist(pts[k], xy) < near:
+        k += 1
+    if k == 1:
+        return pts, says
+    said = [a for got in says[:k] for a in got]
+    return [tuple(xy)] + list(pts[k:]), [[]] + [said + list(says[k])] + list(says[k + 1:])
+
+
 class Leg(NamedTuple):
     """One floor's walk -- plan_stops' unit, and what Run.follow drives."""
     floor: int
@@ -1533,31 +1593,96 @@ class Leg(NamedTuple):
     transit: Transit = None     # choose_transit's answer, when `via` is set
 
 
-def close_spot(router, floor, xy, yaw):
+def close_spot(router, floor, xy, yaw, span=BLOCK_SPAN):
     """Close the way at `xy` on `floor`'s planning grid, for the rest of the
     trip: a strip BLOCK_HALF either side of it along the dog's heading `yaw`
-    and BLOCK_SPAN either side across, wall to wall in any corridor, so the
-    next plan cannot squeeze back past it. See ASK_S."""
+    and `span` (BLOCK_SPAN) either side across, wall to wall in any corridor,
+    so the next plan cannot squeeze back past it. See ASK_S. A doorway too
+    narrow for the user closes only itself (DOOR_FIT_SPAN): the corridor in
+    front of it is the way to the room's other door."""
     g = router.plan_grids[floor]
     c, s = math.cos(yaw), math.sin(yaw)
     res = g.resolution / 2.0
     for a in np.arange(-BLOCK_HALF, BLOCK_HALF + 1e-9, res):
-        for b in np.arange(-BLOCK_SPAN, BLOCK_SPAN + 1e-9, res):
+        for b in np.arange(-span, span + 1e-9, res):
             r, col = g.world_to_grid(xy[0] + a * c - b * s, xy[1] + a * s + b * c)
             if 0 <= r < g.grid.shape[0] and 0 <= col < g.grid.shape[1]:
                 g.grid[r, col] = 100
 
 
-def no_other_way(router, floor, spot, yaw, here, goal, stops=None):
+def without_people(detected_at, tracks):
+    """`detected_at` with person-sized tracks taken out (see DOOR_FIT_PAD): a
+    reading the nearest thing to which could be a person -- no further from
+    the point than the person's edge, DOOR_FIT_PAD out -- reads INF."""
+    people = [(t.x, t.y, t.r + DOOR_FIT_PAD) for t in tracks
+              if MIN_RADIUS <= t.r <= SMALL_R]
+    if not people:
+        return detected_at
+
+    def at(x, y):
+        d = detected_at(x, y)
+        if any(math.hypot(x - px, y - py) - pr <= d for px, py, pr in people):
+            return INF
+        return d
+    return at
+
+
+def door_fit(entry, exit_, axis, wall_at, detected_at):
+    """Metres to spare for the person on the handle on the best straight way
+    through a doorway (see DOOR_FIT_IN): along lines parallel to its `axis`,
+    up to DOOR_FIT_OFF either side, from `entry` to DOOR_FIT_IN past `exit_`,
+    the least of (wall_at - DOOR_FIT_WALL) and (detected_at - HANDLER_ROOM)
+    on the best line. Under zero, the user does not fit."""
+    ux, uy = axis
+    nx, ny = -uy, ux
+    depth = (exit_[0] - entry[0]) * ux + (exit_[1] - entry[1]) * uy
+    along = np.arange(0.0, depth + DOOR_FIT_IN + 1e-9, DOOR_FIT_STEP)
+    best = -INF
+    for o in np.arange(-DOOR_FIT_OFF, DOOR_FIT_OFF + 1e-9, DOOR_FIT_STEP):
+        worst = INF
+        for s in along:
+            x, y = entry[0] + ux * s + nx * o, entry[1] + uy * s + ny * o
+            worst = min(worst, wall_at(x, y) - DOOR_FIT_WALL,
+                        detected_at(x, y) - HANDLER_ROOM)
+            if worst <= best:
+                break                       # no better than a line already found
+        best = max(best, worst)
+    return best
+
+
+def room_door_gates(gates, locations, floor, wall_at):
+    """The gates of `gates` that are a room's door: within DOOR_FIT_NEAR of the
+    door_xy of a place on `floor` that is behind one (xy is not door_xy), or a
+    doorway in a wall -- wall DOOR_FIT_JAMB either side of its middle, and no
+    deeper than DOOR_FIT_DEPTH (a room's second door). Not a corridor pinch
+    between furniture (the floor-1 wing's vending | cabinet, 2 m deep with the
+    grid's inflation): what is beyond that is gone round as before."""
+    doors = [tuple(e["door_xy"]) for entries in locations.values() for e in entries
+             if e["floor"] == floor and e.get("door_xy")
+             and tuple(e["door_xy"]) != tuple(e["xy"])]
+    out = []
+    for g in gates:
+        (ex, ey), (xx, xy_), (ux, uy) = g
+        depth = (xx - ex) * ux + (xy_ - ey) * uy
+        mx, my = (ex + xx) / 2.0, (ey + xy_) / 2.0
+        in_wall = (depth <= DOOR_FIT_DEPTH
+                   and wall_at(mx - uy * DOOR_FIT_JAMB, my + ux * DOOR_FIT_JAMB) < 0.05
+                   and wall_at(mx + uy * DOOR_FIT_JAMB, my - ux * DOOR_FIT_JAMB) < 0.05)
+        if in_wall or any(math.dist(g[0], d) < DOOR_FIT_NEAR for d in doors):
+            out.append(g)
+    return out
+
+
+def no_other_way(router, floor, spot, yaw, here, goal, stops=None, span=BLOCK_SPAN):
     """Would closing the way at `spot` (close_spot) leave no way on from
     `here`? With `stops` (the rest of the trip), the question main's reroute
     asks: does plan_stops still find them -- by the stairs, say, when the way
     to the lift is closed. Without, a route on `floor` to `goal`. The grid is
-    left as it was. See ONLY_WAY_S."""
+    left as it was. `span` as close_spot's. See ONLY_WAY_S."""
     g = router.plan_grids[floor]
     saved = g.grid.copy()
     try:
-        close_spot(router, floor, spot, yaw)
+        close_spot(router, floor, spot, yaw, span)
         if stops is None:
             return router.walk_m(floor, tuple(here), tuple(goal)) is None
         try:
@@ -1856,7 +1981,7 @@ class Run:
                              "python -m cyberdog.sim.scene.build_scene --building")
         self.tracker = Tracker(self.robot.CONTROL_DT)
         self.waiting_for = None        # the track being yielded to, if any
-        self.reroute = None            # (floor, (x, y), yaw) of the spot to close: see ASK_S
+        self.reroute = None            # (floor, (x, y), yaw[, span]) of the spot to close: see ASK_S
         self.only_way = {}             # see only_way_here
         self.trip_rest = None          # the stops still to go, set by main: see no_other_way
         self.passing = None            # where the person being gone round stands
@@ -2332,6 +2457,11 @@ class Run:
             raise HandleStop(f"by a tug on the handle at t={t:.1f}s on floor "
                              f"{self.floor}; nobody pressed continue")
 
+    def follow_user(self):
+        """Keep track of the person on the handle in and by the lift car (lift.follow)."""
+        x, y, yaw = self.robot.get_pose()
+        self.user_follow = lift.follow(getattr(self, "user_follow", None), (x, y), yaw)
+
     def handle_wait(self):
         """The scripted moves into and out of the lift stop for a tug too.
 
@@ -2339,6 +2469,7 @@ class Run:
         dog where it is, still filming, until continue.
         """
         self.handle_tick()
+        self.follow_user()
         while self.mux.stopped:
             x, y, yaw = self.robot.get_pose()
             self.robot.place((x, y), yaw)
@@ -3341,6 +3472,30 @@ class Run:
         self.reroute = (floor, blocked_point(points, pose), pose[2])
         self.gave_up = ("blocked", why + f", then {ASK_S:.0f} s asking")
 
+    def door_only_way(self, floor, door, here, goal):
+        """Would closing `door` (DOOR_FIT_SPAN) leave no way on? Then it is not
+        refused: see DOOR_FIT_PAD."""
+        entry, exit_, (ux, uy) = door[0], door[1], door[2]
+        mid = ((entry[0] + exit_[0]) / 2.0, (entry[1] + exit_[1]) / 2.0)
+        alone = no_other_way(self.router, floor, mid, math.atan2(uy, ux), here, goal,
+                             self.trip_rest, span=DOOR_FIT_SPAN)
+        if alone:
+            print(f"    DOOR FIT door ({entry[0]:.2f},{entry[1]:.2f}) is the only way on: "
+                  f"going on")
+        return alone
+
+    def door_too_narrow(self, floor, door, spare):
+        """A room's door with no straight way in for the person on the handle
+        (door_fit): say so, and end the leg for main to close that door only
+        (DOOR_FIT_SPAN) and plan the rest again -- by the room's other door."""
+        entry, exit_, (ux, uy) = door[0], door[1], door[2]
+        self.robot.set_velocity(0.0, 0.0, 0.0)
+        self.say("This door is too narrow for you. Finding another way.")
+        mid = ((entry[0] + exit_[0]) / 2.0, (entry[1] + exit_[1]) / 2.0)
+        self.reroute = (floor, mid, math.atan2(uy, ux), DOOR_FIT_SPAN)
+        self.gave_up = ("too narrow", f"door at ({entry[0]:.1f}, {entry[1]:.1f}): no straight "
+                        f"way in for the user ({spare:+.2f} m) for {DOOR_FIT_S:.1f} s")
+
     def wait_for(self, person, xy, yaw):
         """Stand still for `person`, and hold on to them: see yield_to.
 
@@ -3825,6 +3980,12 @@ class Run:
         i = 1 if len(waypoints) > 1 else 0
         said = set()
         gates = self.router.gates(floor, waypoints)
+        # The doors into rooms, judged for the user's width: see DOOR_FIT_IN.
+        # Not on the way into the lift: the car is lift.py's.
+        fit_gates = [] if to_lift else room_door_gates(gates, self.router.locations, floor,
+                                                             self.clearance(floor).wall_at)
+        door_unfit = 0                       # ticks with no straight way in for the user
+        door_only = set()                    # doors that are the only way on: not refused
         if self.fg is not None:
             self.fg.drop_pending()
             if self.puddle_n:
@@ -4531,6 +4692,30 @@ class Run:
                 self.find_another_way(floor, live.points, (x, y, yaw), why)
                 self.gave_up = ("blocked", why)
                 return False, n
+            # A room's door the user does not fit through: stand, and after
+            # DOOR_FIT_S, say so and take another way (see DOOR_FIT_IN).
+            fit_door = self.door_ahead(fit_gates, (x, y)) if fit_gates else None
+            if fit_door is not None and fit_door[0] in door_only:
+                fit_door = None
+            if fit_door is not None and fit_door[3] < DOOR_FIT_COMMIT:
+                spare = door_fit(fit_door[0], fit_door[1], fit_door[2],
+                                 live.wall_at, without_people(live.detected_at, tracks))
+                door_unfit = door_unfit + 1 if spare < 0.0 else 0
+                if door_unfit == 1:
+                    print(f"    DOOR FIT at ({x:.2f},{y:.2f}): door "
+                          f"({fit_door[0][0]:.2f},{fit_door[0][1]:.2f}) no straight way "
+                          f"in for the user, {spare:+.2f} m")
+                if door_unfit:
+                    cmd = (0.0, 0.0, 0.0)          # stand and look
+                if door_unfit >= DOOR_FIT_S * FPS:
+                    if self.door_only_way(floor, fit_door, (x, y), waypoints[-1]):
+                        door_only.add(fit_door[0])
+                        door_unfit = 0
+                    else:
+                        self.door_too_narrow(floor, fit_door, spare)
+                        return False, n
+            else:
+                door_unfit = 0
             # Last: the person on the handle overrules everything above.
             self.handle_tick()
             cmd = self.mux.apply(cmd, self.robot.MAX_V)
@@ -4662,6 +4847,10 @@ class Run:
                              yaw0 + dyaw * t, z=z)
             self.step_crowd()
             self.frame()
+        self.settle(to_xy, yaw, z)
+
+    def settle(self, to_xy, yaw, z):
+        """Walk on to (to_xy, yaw) after a scripted line, for a while (see below)."""
         # Then get there. The twin is put on each point and already is; a board
         # walks after the moving point at its own limits, and the line ran out
         # with it 1.2 m and 1.3 rad short of the floor-3 lift's waiting spot --
@@ -4687,6 +4876,33 @@ class Run:
             self.step_crowd()
             self.frame()
 
+    def walk_path(self, path, z, speed=None):
+        """Walk [(x, y, yaw)] in order, scripted, at `speed` (LIFT_TURN_V),
+        then settle on the last pose. Inside the car: see lift.turn_path."""
+        speed = speed or LIFT_TURN_V
+        for (x0, y0, _), (x1, y1, yaw1) in zip(path, path[1:]):
+            ticks = max(int(math.dist((x0, y0), (x1, y1)) / (speed * self.robot.CONTROL_DT)), 1)
+            for _ in range(ticks):
+                self.handle_wait()
+                self.robot.place((x1, y1), yaw1, z=z)
+                self.step_crowd()
+                self.frame()
+        x, y, yaw = path[-1]
+        self.settle((x, y), yaw, z)
+
+    def lift_gap(self, when):
+        """Log the gap between the dog's trunk and the person on the handle in
+        the car (lift.user_gap), flagged under lift.GAP_MIN. Measured, not
+        stepped: no sideways step gets through in the car (see lift.GAP_MIN)."""
+        self.follow_user()
+        user = self.user_follow
+        if user is None:
+            return
+        x, y, th = self.robot.get_pose()
+        gap = lift.user_gap((x, y), th, user)
+        print(f"    LIFT gap ({when}): {gap:.2f} m{' LOW' if gap < lift.GAP_MIN else ''}, "
+              f"dog ({x:.2f}, {y:.2f}), user ({user[0]:.2f}, {user[1]:.2f})")
+
     def pivot(self, from_yaw, to_yaw, z, seconds=1.0):
         """Turn on the spot, scripted, inside the car."""
         d = wrap(to_yaw - from_yaw)
@@ -4702,6 +4918,32 @@ class Run:
         for _ in range(int(seconds / self.robot.CONTROL_DT)):
             self.handle_tick()
             self.robot.place(self.robot.get_pose()[:2], self.robot.get_pose()[2])
+            self.step_crowd()
+            self.frame()
+
+    def hold_map_fix(self, on, when):
+        """Stop (on) or restart the board's map fix refining its correction,
+        for the time in the lift car (map_fix.MapFix.hold), and log it."""
+        fix = getattr(self.robot, "map_fix", None)
+        if fix is None:
+            return
+        fix.hold = on
+        tx, ty, th = fix.state()
+        print(f"    LIFT map fix {'held' if on else 'free'} ({when}): "
+              f"C ({tx:+.2f}, {ty:+.2f}, {math.degrees(th):+.1f} deg)")
+
+    def square_up(self, yaw, z):
+        """Stand turning on the spot until the heading is within SQUARE_TOL of
+        `yaw`, SQUARE_S at most. A board lags a scripted pivot: it set off
+        for the car 0.4-0.6 rad off straight, its user trailed the slant and
+        stood 0.2 m south of plan, beside a dog that ends its turn where it
+        does (HIL smoke 12-09, 9 rounds)."""
+        xy = self.robot.get_pose()[:2]
+        for _ in range(int(SQUARE_S / self.robot.CONTROL_DT)):
+            if abs(wrap(yaw - self.robot.get_pose()[2])) <= SQUARE_TOL:
+                break
+            self.handle_wait()
+            self.robot.place(xy, yaw, z=z)
             self.step_crowd()
             self.frame()
 
@@ -4732,10 +4974,29 @@ class Run:
         # face. Turn first, walk second: rolling the two together -- gliding to
         # the car while the yaw caught up -- walked the dog in sideways, which
         # is not a thing a dog does and looked exactly as wrong as it was.
-        self.face(lift.LIFT_XY)
-        self.glide(lift.LIFT_XY, 0.0, z_from)
-        self.pivot(self.robot.get_pose()[2], math.pi, z_from)
-        # Facing the doors, in the car, waiting to go: that is the shot.
+        # In left of the centre line and deep enough that the person on the
+        # handle is wholly inside the car, then round in front of them to face
+        # the doors at their left, while they turn on the spot: a pivot here
+        # swings them into the car's walls. See lift.BOARD_XY.
+        self.hold_map_fix(True, "boarding")
+        self.user_follow = None
+        self.face(lift.BOARD_XY)
+        self.square_up(0.0, z_from)
+        self.glide(lift.BOARD_XY, 0.0, z_from)
+        self.say("Turning around. Please turn to your right on the spot, "
+                 "and keep hold of the handle.")
+        x_in, y_in, yaw_in = self.robot.get_pose()
+        self.follow_user()
+        user = self.user_follow or lift.USER_XY
+        self.pivot(yaw_in, -math.pi / 2, z_from,
+                   seconds=abs(wrap(-math.pi / 2 - yaw_in)) / EXIT_TURN_W)
+        path = lift.turn_path((x_in, y_in), user)
+        print(f"    LIFT turn: dog stopped at ({x_in:.2f}, {y_in:.2f}), user at "
+              f"({user[0]:.2f}, {user[1]:.2f}), turning to ({path[-1][0]:.2f}, {path[-1][1]:.2f})")
+        self.walk_path(path, z_from)
+        self.lift_gap("turned")
+        self.lift_spot = self.robot.get_pose()[:2]
+        # Facing the doors, in the car, beside its user, waiting to go.
 
         z0, z1 = z_from, levels.floor_z(to_floor)
         yaw = math.pi                      # facing the doors for the ride
@@ -4753,7 +5014,7 @@ class Run:
             ticks = 0
         for k in range(1, ticks + 1):
             z = z0 + (z1 - z0) * k / ticks
-            self.robot.place(lift.LIFT_XY, yaw, z=z)
+            self.robot.place(self.lift_spot, yaw, z=z)
             self.robot.move_mocap("lift_car", lift.car_pos(z))
             # Round to the nearest storey so the pip in the video flips as the
             # car passes each slab, not only when it arrives.
@@ -4767,8 +5028,24 @@ class Run:
         # Out west into the corridor before the velocity loop takes over, so
         # the first thing it does is not a turn into the shaft wall -- and,
         # when the way on is round a corner, turned to it here: see EXIT_TURN_MIN.
-        spot, heading = self.exit_spot(to_floor, onward)
+        # Straight out first, until the person on the handle is out of the car
+        # too: a turn with them still in the doorway draws them across the
+        # corner of the shaft wall (lift.user_out). Then the exit as before,
+        # from there -- and the way out watched for people from the car on.
+        self.lift_gap("doors open")
+        x, y, yaw = self.robot.get_pose()
+        self.follow_user()
+        out = lift.walk_out((x, y), yaw, self.user_follow)
+        out = (min(out[0], lift.WAIT_XY[0]), out[1])
+        spot, heading = self.exit_spot(to_floor, onward, base=out)
         self.exit_wait(to_floor, spot, heading)
+        past = lift.pass_xy((x, y), self.user_follow)
+        if past is not None:               # edged away from them while passing them
+            self.glide(past, math.pi, z1)
+        self.glide(out, math.pi, z1)
+        print(f"    LIFT out: walked straight out to ({out[0]:.2f}, {out[1]:.2f}), user "
+              f"{'clear' if lift.user_out(self.user_follow) else 'NOT clear'} of the car")
+        self.hold_map_fix(False, "out")
         self.glide(spot, math.pi, z1)
         turn = wrap(heading - math.pi)
         if turn:
@@ -4809,7 +5086,7 @@ class Run:
                 said = True
             self.ped["waited"] += 1
 
-    def exit_spot(self, floor, onward):
+    def exit_spot(self, floor, onward, base=None):
         """(where to stand outside the car, the heading to turn to there).
 
         The way on is the leg out's first target, through the funnel of a door
@@ -4818,28 +5095,42 @@ class Run:
         on the line from WAIT_XY towards it (EXIT_SHIFT), the nearest from
         which the person on the handle keeps HANDLER_ROOM through the whole
         turn, or else the roomiest."""
-        x0, y0 = lift.WAIT_XY
+        x0, y0 = base or lift.WAIT_XY
         if not onward or len(onward) < 2:
-            return lift.WAIT_XY, math.pi
-        goal = tuple(onward[1])
+            return (x0, y0), math.pi
+        # Where the leg will steer from here, a pure-pursuit lookahead along it,
+        # not its next checkpoint: out past them, those were at the dog's side.
+        onward, _ = lift_pickup(onward, [[]] * len(onward), (x0, y0))
+        goal = tuple(path_target(onward[1:], (x0, y0), EXIT_LOOK_M))
         tx, ty = self.funnel(self.router.gates(floor, onward), (x0, y0), goal)[0]
         heading = math.atan2(ty - y0, tx - x0)
         turn = wrap(heading - math.pi)
         if abs(turn) < EXIT_TURN_MIN:
-            return lift.WAIT_XY, math.pi
+            return (x0, y0), math.pi
         live = self.clearance(floor)
         ux, uy = math.cos(heading), math.sin(heading)
-        best = None
+        best, fit = None, None
         for d in EXIT_SHIFT:
             x, y = x0 + d * ux, y0 + d * uy
             if live(x, y) < ROBOT_R:
                 break
             room = min(self.handler_room(live, x, y, math.pi + turn * k / 8) for k in range(9))
-            if room >= HANDLER_ROOM:
+            # ...and from where a board may stop short of it (settle's
+            # GLIDE_TOL_M): picked at the edge of HANDLER_ROOM, the board
+            # turned 0.1-0.15 m short and swung its user into the corridor's
+            # south wall (HIL smoke 12-09, room 204 / room 303).
+            short = max(d - GLIDE_TOL_M, 0.0)
+            room_short = min(self.handler_room(live, x0 + short * ux, y0 + short * uy,
+                                               math.pi + turn * k / 8) for k in range(9))
+            if min(room, room_short) >= HANDLER_ROOM:
                 return (x, y), heading
+            if fit is None and room >= HANDLER_ROOM:
+                fit = (x, y)
             if best is None or room > best[0]:
                 best = (room, (x, y))
-        return (best[1] if best else lift.WAIT_XY), heading
+        if fit is not None:
+            return fit, heading
+        return (best[1] if best else (x0, y0)), heading
 
     @staticmethod
     def flights(from_floor, to_floor):
@@ -5239,8 +5530,8 @@ def main():
             if not ok and run.reroute is not None and reroutes < MAX_REROUTES:
                 # Blocked, asked, still blocked: that way is closed for this
                 # trip, and the rest is planned again from here (see ASK_S).
-                rfloor, spot, ryaw = run.reroute
-                close_spot(router, rfloor, spot, ryaw)
+                rfloor, spot, ryaw, *span = run.reroute
+                close_spot(router, rfloor, spot, ryaw, *span)
                 reroutes += 1
                 here = run.robot.get_pose()[:2]
                 try:
@@ -5265,6 +5556,9 @@ def main():
                 run.face(faces[k])
             if via == "lift":
                 run.lift_ride(floor, legs[k + 1][0], onward=legs[k + 1].points)
+                pts, says = lift_pickup(legs[k + 1].points, legs[k + 1].says,
+                                        run.robot.get_pose()[:2])
+                legs[k + 1] = legs[k + 1]._replace(points=pts, says=says)
             elif via == "stairs":
                 run.stairs_ride(floor, legs[k + 1][0])
             else:

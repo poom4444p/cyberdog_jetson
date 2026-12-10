@@ -31,6 +31,7 @@ def run_with(robot):
     run = types.SimpleNamespace(robot=robot, handle_wait=lambda: None, step_crowd=lambda: None,
                                 frame=lambda: None)
     run.glide = rb.Run.glide.__get__(run)
+    run.settle = rb.Run.settle.__get__(run)
     return run
 
 

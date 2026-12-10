@@ -13,10 +13,12 @@
 #
 # Each run writes its logs to $OUT (output/hil/<time>-<what>) and ends with a
 # summary: the brain's outcome, how regularly states and commands moved, and
-# a route's truth from the world ("world truth:": collisions and people, on the
-# physics itself; go2_world/score.py). A route passes (exit 0, "RESULT: PASS")
-# only if the brain ARRIVED and the world truth has no COLLISIONS and no
-# CONTACT; a missing truth line is a fail, not a pass.
+# a route's truth from the world ("world truth:": collisions, people and the
+# user on the handle, on the physics itself; go2_world/score.py). A route
+# passes (exit 0, "RESULT: PASS") only if the brain ARRIVED and the world truth
+# has no COLLISIONS, no CONTACT and no HANDLER touch -- the dog guides a blind
+# user, so where it fits and they do not is not a pass; a missing truth line is
+# a fail, not a pass.
 # The world, the LiDAR and the board are stopped at the end, or on Ctrl-C;
 # VAMOS is left up (it takes ~25 s to load): `onboard.sh stop all` there stops it.
 #
@@ -331,8 +333,8 @@ case "${1:-}" in
             && echo "lio: $OUT/lio ($(ls "$OUT/lio" | grep -c chunk_) chunks, $(du -sh "$OUT/lio" | cut -f1))" \
             || echo "lio: not copied"
     fi
-    # Arriving is not passing: the world's truth must say no collision and no
-    # contact, and must be there at all.
+    # Arriving is not passing: the world's truth must say no collision, no
+    # contact and no touch of the user on the handle, and must be there at all.
     why=()
     grep -q "^ARRIVED" "$OUT/brain.log" || why+=("did not arrive")
     grep -qE "^world truth: (collisions: none|COLLISIONS:)" "$OUT/world.log" \
@@ -340,7 +342,10 @@ case "${1:-}" in
     grep -qE "^world truth: (contact: none|CONTACT:)" "$OUT/world.log" \
         || why+=("no world truth for people")
     grep -q "^world truth: COLLISIONS:" "$OUT/world.log" && why+=("collision")
+    grep -qE "^world truth: (handler: none|HANDLER:)" "$OUT/world.log" \
+        || why+=("no world truth for the user on the handle")
     grep -q "^world truth: CONTACT:" "$OUT/world.log" && why+=("contact with a person")
+    grep -q "^world truth: HANDLER:" "$OUT/world.log" && why+=("user on the handle touched")
     if [ ${#why[@]} -eq 0 ]; then echo "RESULT: PASS"; exit 0; fi
     (IFS=,; echo "RESULT: FAIL (${why[*]})"); exit 1 ;;
 

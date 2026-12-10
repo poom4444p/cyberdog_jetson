@@ -98,3 +98,47 @@ def test_lio_odometry_follows_a_room_it_walks_through():
         pts = (np.linalg.inv(T_ws) @ np.column_stack([walls, np.ones(len(walls))]).T).T[:, :3]
         P = odo.add(pts, np.arange(len(pts)) * 1000 + k * 100_000_000)
     assert P[0, 3] == pytest.approx(0.9, abs=0.05) and abs(P[1, 3]) < 0.05
+
+
+class _Imu:
+    def __init__(self, acc):
+        self.t, self.gyro, self.acc = 0, (0.0, 0.0, 0.0), acc
+
+
+def _level_and_tilted(lio, deg, yaw=0.7, t=(3.0, 1.0, 0.5)):
+    """A level sensor pose (turned `yaw` about the odometry's up), and the same
+    tilted `deg` about a horizontal axis."""
+    import math as _m
+    import numpy as _np
+    from go2_board.odometry import _rot, _T
+    up = lio.up_ref
+    side = _np.cross(up, (1.0, 0.0, 0.0))
+    side /= _np.linalg.norm(side)
+    R0 = _rot(up * yaw)
+    return _T(R0, _np.array(t)), _T(_rot(side * _m.radians(deg)) @ R0, _np.array(t))
+
+
+def test_a_tilted_frame_is_pulled_back_to_gravity_keeping_heading_and_position():
+    # Replay of HIL 12-09 12:26 (room 303): a lift ride tilted the frame 25 deg,
+    # and every metre walked on floor 3 read as 0.91 m.
+    import math as _m
+    import numpy as _np
+    from go2_board.odometry import LioOdometry
+    lio = LioOdometry()
+    lio.imu([_Imu(lio.up_ref * 9.81)] * 50)        # standing level at the start
+    T0, T = _level_and_tilted(lio, 25.0)
+    lio.up = T0[:3, :3].T @ lio.up_ref              # what the sensor, really level, reads
+    for _ in range(60):
+        T = lio._level(T)
+    assert _np.allclose(T[:3, 3], T0[:3, 3])
+    off = _m.degrees(_m.acos(min(1.0, (_np.trace(T0[:3, :3].T @ T[:3, :3]) - 1) / 2)))
+    assert off < 0.5                               # level again, same heading
+
+
+def test_levelling_can_be_turned_off():
+    import numpy as _np
+    from go2_board.odometry import LioOdometry
+    lio = LioOdometry(level=False)
+    lio.imu([_Imu((0.0, 0.0, 9.81))] * 5)
+    _, T = _level_and_tilted(lio, 25.0)
+    assert _np.array_equal(lio._level(T), T)
