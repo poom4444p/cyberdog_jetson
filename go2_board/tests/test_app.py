@@ -219,6 +219,30 @@ def test_link_drops_bad_datagrams_and_unknown_modes():
         board.close()
 
 
+@pytest.mark.parametrize("bad", [
+    b'{"seq": 2, "vx": NaN, "vy": 0, "w": 0, "mode": "walk"}',
+    b'{"seq": 2, "vx": 0, "vy": -Infinity, "w": 0, "mode": "walk"}',
+    b'{"seq": 2, "vx": 0, "vy": 0, "w": 1e999, "mode": "walk"}',
+    b'{"seq": Infinity, "vx": 0, "vy": 0, "w": 0, "mode": "walk"}',
+    b'[1]', b'null',
+])
+def test_link_drops_what_is_json_but_not_a_command(bad):
+    import json
+    import socket
+    board = BoardLink(port=19878, brain_port=19879)
+    raw = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        good = json.dumps({"seq": 1, "vx": 0.2, "vy": 0, "w": 0, "mode": "walk"}).encode()
+        for d in (good, bad):
+            raw.sendto(d, ("127.0.0.1", 19878))
+        time.sleep(0.05)
+        c = board.poll()
+        assert (c.seq, c.vx, c.vy, c.w) == (1, 0.2, 0.0, 0.0)
+    finally:
+        raw.close()
+        board.close()
+
+
 def test_restarted_brain_is_heard_once_the_old_one_is_quiet():
     import json
     import socket

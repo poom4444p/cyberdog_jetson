@@ -136,6 +136,18 @@ def test_a_nan_never_reaches_the_motors(why, s, cmd):
         assert np.all(np.isfinite(a))
 
 
+@pytest.mark.parametrize("quat, trips", [
+    ((0.0, 0.0, 0.0, 0.0), True),           # an IMU that says nothing: tilt() reads 0
+    ((0.5, 0.0, 0.0, 0.0), True),
+    ((0.999, 0.0, 0.0, 0.0), False),        # rounding
+])
+def test_an_orientation_that_is_not_one_goes_limp(quat, trips):
+    safety = Safety()
+    out = safety.filter(MotorCmd.hold(go2.STAND, 60, 5), state(quat=quat, stamp=1.0), now=1.0)
+    assert (safety.tripped == "orientation not a unit quaternion") is trips
+    assert np.all(out.kp == (0 if trips else 60))
+
+
 def test_go_limp_rides_out_a_missed_read():
     clock = Clock()
 

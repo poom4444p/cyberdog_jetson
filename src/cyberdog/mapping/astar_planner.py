@@ -73,6 +73,20 @@ class Route:
     def num_checkpoints(self) -> int:
         return len(self.checkpoints)
 
+    def announce_end(self, lines: List[str]) -> None:
+        """Say `lines` where the route ends, in place of what is said there now.
+
+        A route of zero length (asked for from where it ends) has no
+        checkpoints: it gets one, so the lines are still said.
+        """
+        if not self.checkpoints:
+            self.checkpoints.append(Checkpoint(
+                index=len(self.polyline) - 1,
+                position=self.polyline[-1],
+                checkpoint_type='waypoint',
+            ))
+        self.checkpoints[-1].announcements = list(lines)
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             'polyline': [list(p) for p in self.polyline],

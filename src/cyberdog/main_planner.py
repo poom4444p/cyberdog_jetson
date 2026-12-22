@@ -155,7 +155,7 @@ def main():
         if approached is not None:
             # Not "destination reached": the dog is outside what was asked
             # for, and the arrival line is where that gets said.
-            legs[-1][1].checkpoints[-1].announcements = [line]
+            legs[-1][1].announce_end([line])
 
         print("    Passing Instructions to VAMOS Layer:")
         step = print_vamos_steps(legs, cam, project_route, vamos_prompt, step)

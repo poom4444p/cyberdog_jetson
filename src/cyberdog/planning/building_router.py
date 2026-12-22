@@ -454,8 +454,7 @@ class BuildingRouter:
                                                      transit.stop, reshape=self.lane(floor))
             if leg is None:
                 return None
-            leg.checkpoints[-1].announcements = [
-                f"Take the {transit.kind} to floor {target['floor']}"]
+            leg.announce_end([f"Take the {transit.kind} to floor {target['floor']}"])
             legs.append((floor, leg))
             floor, xy = target["floor"], transit.arrive
 

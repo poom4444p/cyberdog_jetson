@@ -16,6 +16,7 @@ order to stop (CMD_TIMEOUT_S), not as something to wait out. ROS 2 topics
 (/cmd_vel, /odom) can wrap this later without changing either end.
 """
 import json
+import math
 import socket
 import time
 
@@ -65,7 +66,11 @@ class BoardLink:
                 mode = m.get("mode")
                 cmd = Command(float(m["vx"]), float(m["vy"]), float(m["w"]),
                               mode if mode in MODES else None, int(m["seq"]), self.clock())
-            except (ValueError, KeyError, TypeError):
+                # json reads NaN and Infinity. A NaN passes lidar.guard and makes the
+                # walker raise: the dog would go limp, where a dropped one only stops it.
+                if not all(map(math.isfinite, (cmd.vx, cmd.vy, cmd.w))):
+                    raise ValueError("velocity not finite")
+            except (ValueError, KeyError, TypeError, OverflowError, AttributeError):
                 continue                      # a bad datagram is dropped, not obeyed
             # A lower seq is a late datagram while the brain is talking, and
             # a restarted brain (counting from 0 again) once it has gone quiet.
