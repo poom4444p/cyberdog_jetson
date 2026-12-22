@@ -129,6 +129,16 @@ def test_packet_too_late_for_its_frame_is_dropped():
     assert a.late == 1 and out[1].missing == 1 and out[2].missing == 0
 
 
+@pytest.mark.parametrize("again", [1, 3])       # an older packet; the newest one
+def test_a_packet_sent_twice_counts_once(again):
+    a = FrameAssembler()
+    f = frame(0)
+    out = feed_all(a, f[:4] + [f[again]] + f[4:] + frame(100))
+    assert len(out) == 1 and out[0].packets == 5 and out[0].missing == 0
+    assert len(out[0].xyz) == 5 * 96
+    assert a.duplicates == 1 and a.late == 0 and a.lost == 0
+
+
 def test_lost_boundary_still_cuts_on_time():
     a = FrameAssembler()                          # frame 0 loses its tail, frame 1 its head
     out = feed_all(a, frame(0, n=10)[:3] + frame(100, n=10)[5:])

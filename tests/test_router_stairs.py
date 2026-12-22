@@ -94,6 +94,16 @@ class TestWhereTheDogWaits:
         assert to_stairs.checkpoints[-1].announcements == ["Take the stairs to floor 2"]
 
 
+    def test_already_at_the_stop_still_says_what_to_take(self, router):
+        # A leg of zero length has no checkpoints of its own: this was an IndexError.
+        f, xy, target = trip(router, "main entrance", 1, "room 201", 2)
+        t = router.choose_transit(f, xy, target)
+        (f1, to_lift), (f2, _) = router.plan(f, t.stop, target, transit=t)
+        assert (f1, f2) == (1, 2) and to_lift.total_distance == 0.0
+        points, says = router.walk_line(f1, to_lift)
+        assert len(points) == 1 and says == [["Take the lift to floor 2"]]
+
+
 class TestNoRouteCrossesAStairwell:
     """The fallback is a deliberate transfer; walking routes still never touch a stairwell."""
 

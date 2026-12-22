@@ -137,7 +137,8 @@ class FrameAssembler:
     frame and the start of the next were both lost). A packet
     whose udp_cnt is behind but whose timestamp is not new is late (the network
     reordered it): it joins its frame if that is still open, and is counted
-    and dropped if not. Packets lost off a frame's end are counted against the
+    and dropped if not. One the open frame already has (the network sent it
+    twice) is counted and dropped. Packets lost off a frame's end are counted against the
     longest frame seen so far.
 
     frame_cnt is only checked for skipped frames when it moves: the Mid-360
@@ -156,7 +157,7 @@ class FrameAssembler:
         self.parts, self.next_cnt, self.start = [], 0, 0
         self.frame_cnt, self.missing, self.last_t = 0, 0, -1
         self.longest = 0
-        self.lost = self.late = self.frames = self.frames_skipped = 0
+        self.lost = self.late = self.frames = self.frames_skipped = self.duplicates = 0
         self._prev_frame_cnt = None
 
     def feed(self, pkt):
@@ -173,6 +174,10 @@ class FrameAssembler:
             if pkt.timestamp - self.start >= self.frame_ns:
                 done = self._close()
             elif pkt.udp_cnt < self.next_cnt:
+                if any(p.udp_cnt == pkt.udp_cnt and p.timestamp == pkt.timestamp
+                       for p in self.parts):
+                    self.duplicates += 1
+                    return None
                 if pkt.timestamp < self.last_t:             # late, and its frame is still open
                     self.missing -= 1
                     self.parts.append(pkt)
@@ -302,7 +307,8 @@ class LivoxReceiver:
         a = self.frames
         return {"packets": self.packets, "bad": self.bad, "rcvbuf": self.rcvbuf,
                 "frames": a.frames, "lost": a.lost,
-                "late": a.late, "frames_skipped": a.frames_skipped, "imu": self.imu_count,
+                "late": a.late, "duplicates": a.duplicates,
+                "frames_skipped": a.frames_skipped, "imu": self.imu_count,
                 "last_error": self.last_error}
 
     def close(self):

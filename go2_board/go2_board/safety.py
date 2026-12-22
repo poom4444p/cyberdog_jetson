@@ -8,7 +8,9 @@ to damping, and stays there until reset(), when:
   - the body has tipped past TILT_MAX: it has fallen, or is falling;
   - the controller failed (raised, or returned nothing) this tick;
   - the state or the command holds a NaN or an inf: np.clip passes a NaN
-    through, so without this check it would go to the motors as a target.
+    through, so without this check it would go to the motors as a target;
+  - the orientation is not a unit quaternion: tilt() reads all zeros, an IMU
+    that says nothing, as upright.
 Otherwise it clips each target inside the joint's range and lowers it until
 the torque the driver will compute stays inside the motor's peak; where the
 two disagree (a joint running fast at a stop), the range wins.
@@ -22,6 +24,7 @@ from go2_board.bus import MotorCmd
 
 STALE_S = 0.05            # 25 missed states at 500 Hz
 TILT_MAX = math.radians(60)
+QUAT_TOL = 0.1            # |quat| may be this far off 1; further is not an orientation
 
 
 def tilt(quat):
@@ -55,6 +58,8 @@ class Safety:
                 self.tripped = f"stale state ({(now - state.stamp) * 1e3:.0f} ms old)"
             elif not finite(state.q, state.dq, state.quat):
                 self.tripped = "state not finite"
+            elif abs(float(np.linalg.norm(state.quat)) - 1.0) > QUAT_TOL:
+                self.tripped = "orientation not a unit quaternion"
             elif tilt(state.quat) > TILT_MAX:
                 self.tripped = f"tilted {math.degrees(tilt(state.quat)):.0f} deg"
             elif cmd is None:
