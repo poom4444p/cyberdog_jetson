@@ -1,12 +1,11 @@
-# Cyberdog Blind Navigation — PoC Development Skill
+# Cyberdog Blind Navigation — PoC Design Specification
 ## Map-Grounded VAMOS + RDog + CE-RRT* | Zero-Hardware Proof of Concept
 
 ---
 
-## 0. How to Use This File
+## 0. Scope and Principles
 
-- **Audience:** coding agent / developer starting the PoC.
-- **Golden rule:** build every layer against **mocks first**, then swap in real modules one at a time. Never debug two untested layers at once.
+- **Build order:** build every layer against **mocks first**, then swap in real modules one at a time. Never debug two untested layers at once.
 - **Scope (PoC):** a closed-loop *"go to the library"* demo running in a **digital twin** (synthetic camera/LiDAR/pose), with the real VAMOS model in the loop. **No robot hardware required.**
 - **Out of scope (later phases):** real Cyberdog locomotion wiring, real LiDAR rig, physical Smart Handle, blind-user trials.
 - **Design principle:** *AI proposes, simple code disposes.* All safety-critical decisions are deterministic rules; all open-world understanding lives in AI modules.

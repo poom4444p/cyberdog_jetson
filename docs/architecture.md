@@ -307,7 +307,7 @@ oblivious --planner map --seed 1`) now reports CONTACT, 0.35 m for 0.1 s on
 floor 2: the dog had stood still for over 3 s and an oblivious crosser walked
 past it. The run differs from before because `SIDE_WALL` turns down aims into
 the north door recess by room 201's cartons; `SIDE_WALL = 0` gives the old run
-tick for tick. Kept on the user's decision (2026-11-16): not cutting corners
+tick for tick. Kept on purpose (2026-11-16): not cutting corners
 is the safer rule.
 
 Where a VAMOS call goes on the J4012 (25W caps the GPU at 408 MHz, so it

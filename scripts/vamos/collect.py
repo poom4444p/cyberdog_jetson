@@ -22,8 +22,8 @@ the training routes -- there is one building -- so this is a held-out
 The crowd and planner are the live defaults (aware people, CE-RRT* round
 them), not the 2026-10 set's oblivious crowd and map planner: the label is
 the path walked, and going round a person is what the fine-tune is for
-(no-candidate answers come in detours and with the goal off the camera axis,
-HANDOFF 11-18). Every sample carries `bulge` (m off the straight line) and
+(no-candidate answers come in detours and with the goal off the camera
+axis). Every sample carries `bulge` (m off the straight line) and
 `off` (deg between the camera axis and the map's goal); index.json counts
 frames by evaluate.py's parts, and train_lora.py repeats the detour and
 off > 15 deg frames (--oversample, --oversample-off).
