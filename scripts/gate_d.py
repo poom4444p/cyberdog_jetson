@@ -9,8 +9,8 @@ same crowd. Then D1-D8, each arm summed over all pairs.
     python scripts/gate_d.py --routes "room 101" cafeteria --seeds 1
     python scripts/gate_d.py --resume output/gate_d/<time>   # finish one that stopped
 
-Needs the building scene and, for the candidate arm, the VAMOS server (main
-README, step 6). Every run's full output is kept under output/gate_d/<time>/,
+Needs the building scene and, for the candidate arm, the VAMOS server (see
+docs/setup.md, step 6). Every run's full output is kept under output/gate_d/<time>/,
 with summary.json beside it, so any number in the table can be checked
 against the run it came from.
 
@@ -189,7 +189,7 @@ def main():
 
     if not server_up(args.vamos_url):
         raise SystemExit(f"VAMOS server is not answering on {args.vamos_url} -- "
-                         "start it first (README, step 6)")
+                         "start it first (docs/setup.md, step 6)")
     # The server keeps whatever it loaded last, evaluate.py --load included,
     # so the campaign records what it was scored on.
     model = served_model(args.vamos_url)

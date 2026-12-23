@@ -240,7 +240,7 @@ D2 also counts the person on the handle (`HANDLER:`): a guide that keeps
 its own body clear while swinging its user into a door frame has not
 passed. The map-only baseline is clean on all 8 routes (down from 7 of 8),
 and `selftest.py run` now fails on any contact. With pedestrians it is not
-yet zero: 2 of 12 seeds of `room 201 --pedestrians 3` (README, known limits).
+yet zero: 2 of 12 seeds of `room 201 --pedestrians 3` (known_limits.md).
 
 Run it with `python scripts/gate_d.py` (7 routes, VAMOS by beam search at
 `--vlm-latency 1.8`), or `bash scripts/check.sh gate all` for seeds 1–10

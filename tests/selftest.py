@@ -920,7 +920,7 @@ def _routes(robot=(), tag=""):
     # 1.6 m past the 1.2 m wing pinch; with the person 1.1 m behind, the dog
     # can turn ~13 deg before they leave the pinch and needs ~20 to pass either
     # side, and the board's guard stops it 0.45 m short, where it pivots
-    # (README, Known limits). Standing still instead gave up (FAILED, 11-18).
+    # (docs/known_limits.md). Standing still instead gave up (FAILED, 11-18).
     handler_limits = {("cafeteria", " [twin-board]"): "cabinet18"}
     for dest, expect, extra in cases:
         out = subprocess.run(

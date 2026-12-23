@@ -22,7 +22,7 @@ clean (`636 passed` as of 2026-11-23, `ALL PASS`).
 ## Before the first run
 
 1. Install the package and the Go2 model -- step 1 of the
-   [main README](../README.md#1-install). `MENAGERIE_PATH` must be set if the
+   [setup guide](../docs/setup.md#1-install). `MENAGERIE_PATH` must be set if the
    menagerie is not at `~/mujoco_menagerie`.
 2. Build the building scene once. The self-test needs it; the unit tests do not:
 
@@ -118,7 +118,7 @@ python tests/test_locations.py --with-model    # also runs the trained parser
   refused as unsafe.
 
 A good run ends with `Map check: 45/45 locations OK` and `All good.`
-`--with-model` needs the trained parser (main README, step 2) and the
+`--with-model` needs the trained parser (docs/setup.md, step 2) and the
 `[language]` extras.
 
 ## 3. Self-test (`selftest.py`)
@@ -213,7 +213,7 @@ walls), 7 with pedestrian contact (8.5 s).
 
 ### With VAMOS
 
-Start the real server first (main README, step 6), then:
+Start the real server first (docs/setup.md, step 6), then:
 
 ```bash
 python -m cyberdog.sim.run_building "second floor restroom" --nlu --vamos \
@@ -287,7 +287,7 @@ python scripts/planner_ab.py output/gate_d/<without> output/gate_d/<with>
   `conda activate cyberdog_sim`, or `pip install -e ".[language,dev]"` if it
   was never installed.
 - **`VAMOS server is not answering`** -- `run_building` steers with VAMOS by
-  default, and `--shadow` asks it too. Start it (main README, step 6), or pass
+  default, and `--shadow` asks it too. Start it (docs/setup.md, step 6), or pass
   `--no-vamos` for the map route alone.
 - **A `run` route fails** -- rerun that one route by hand (section 4) to see
   its full report, then run the lower stages to find which layer moved.

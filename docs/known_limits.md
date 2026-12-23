@@ -1,6 +1,6 @@
 # Known limits and how they were found
 
-The detailed history behind the short summary in the [README](../README.md#what-is-and-isnt-verified):
+The detailed history behind the short summary in the [README](../README.md#limits):
 what was verified, the bugs that hid behind passing tests, and what is
 deliberately not yet closed. Some figures are from the old defaults
 (`--crowd oblivious --planner map`, before 2026-10-15); each says so where it applies.
@@ -98,8 +98,8 @@ to be binding.
   server, same prompt, same gate — so read that as a fact about this corridor,
   not about zero-shot VAMOS. Where a turn does exceed its horizon the map still
   makes it (`perception.free_destination`). The LoRA fine-tune of spec L4 s5
-  was tried on the twin's frames and failed Gate D, so it is deferred to the
-  hardware phase. **`--vamos` can still perform worse than without it** on a floor
+  failed Gate D at first (2026-10-11). The second one, trained on the present
+  building, is what the dog uses since November 2026. **`--vamos` can still perform worse than without it** on a floor
   the map already describes well: it replaces a globally-correct A* line with a
   2 m horizon and throttles speed by its own confidence, costing 11 s on that
   route.
@@ -239,3 +239,68 @@ to be binding.
   making them cleverer would quietly solve the robot's problem for it.
 - An obstacle parked against a wall is **invisible**: it falls inside the wall's
   own inflation radius and is discarded as already-explained.
+
+## Status in October 2026, with base VAMOS
+
+This was the README's status section until December 2026. It is kept as history:
+the dog now uses the fine-tuned model, and the present results are in the
+[README](../README.md#results).
+
+Everything below is **in simulation only**. The detailed history (what each
+fix was, and the tests that used to pass while hiding a bug) is in
+this file.
+
+**The gates (2026-10-22).** Defined in
+[`docs/dreaming_safety_kpis.md`](dreaming_safety_kpis.md):
+
+| Gate | What it asks | Status |
+|---|---|---|
+| A | A learned dream beats the kinematic one | not run: there is no learned dream yet (after hardware) |
+| B | The safety factor is discriminating, calibrated, stable | B1–B17 pass (`selftest.py dreaming`) |
+| C | VAMOS in shadow changes no command | pass, fake and real server |
+| D | `--vamos` no worse than map-only, 70 paired runs | pass, aware crowd, base VAMOS (2026-10-20, `output/gate_d/20261020-172845`); narrowly on time: +6.8%, bootstrap 95% CI +3.6% to +10.4% |
+| Planner | CE-RRT\* no worse than waiting, per arm | P2–P6 pass on both arms |
+
+**VAMOS is always the default** (since 2026-10-21), because the real robot
+steers with it; `--no-vamos` is the map-only baseline. What passed is *base*
+VAMOS, zero-shot. A LoRA fine-tune on the twin's frames failed Gate D (D2, D3:
+it learnt to draw straight lines to the goal), so fine-tuning is done in the
+hardware phase, on real camera frames from the real building.
+
+**Verified against ground truth** the robot is never shown:
+
+- Every named destination on all three floors arrives with **zero
+  collisions**, and the self-test's 8 routes with no contact for the person
+  on the handle (`selftest.py`, `person on the handle untouched`).
+- Floors change by the lift. The stairs are a fallback (lift out of service,
+  or much further), taken only after the person agrees twice: before setting
+  off, and again at the top step. Asked for the stairs as a destination, the
+  dog stops in the corridor beside them and says so.
+- Crates that are not on the map are found by LiDAR with zero false positives
+  (`selftest.py`, `no false positives`).
+- Each run that does not arrive says which layer ended it (`FAILED BY
+  <layer>`, `STOPPED BY handle`, `REFUSED BY language|planning`).
+- Near-miss place names ("libary", "servar rum") are matched by spelling or
+  sound and confirmed on the handle before the dog moves; a no is
+  `STOPPED BY language`.
+- Latency on an M-series Mac is within budget (VAMOS call 1.6–1.8 s against
+  2–3 s; table in [`docs/architecture.md`](architecture.md#timing-budget)).
+  Not yet measured on a Jetson.
+
+**Known limits** (details in this file):
+
+- Gate D's time margin is narrow: `cafeteria` (+15%) and `room 201` (+18%)
+  are the slow routes.
+- Under 1.5× motion noise (heading, speed, slip) some passed paths collide
+  often (B11), and paths scoring near the 0.5 gate can flip between seeds
+  (B14). Both are report-only; `selftest.py dreaming` prints the counts.
+- People stand still inside the dream (it reads the last LiDAR scan), and
+  the pedestrians are scripted capsules, not a pedestrian model.
+- CE-RRT\* still stops where no path keeps P(contact) < 1%, which in a 2.5 m
+  corridor is often.
+- Perception has little memory (a crate is remembered 6 s, `MEMORY_S`; a
+  person who steps behind a crate is a lost track), and an obstacle against
+  a wall is invisible.
+
+Still to do for the spec's Definition of Done: latency and success metrics
+recorded, and the go/no-go report ([`docs/spec.md`](spec.md) §7).

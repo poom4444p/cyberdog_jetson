@@ -5,10 +5,12 @@ any sidestep wider than that is still the map's to make (`sim/README.md`, *Who
 actually does the avoiding*). This folder is the fine-tune that is meant to
 move it to the model.
 
-**On hold until the hardware phase (2026-10-14).** Fine-tuning on the twin's
-frames tunes the model to the twin; the adapter below failed Gate D, and the
-PoC ships with base VAMOS. This pipeline is kept to be re-run on real camera
-frames from the brain rig (`docs/spec.md`, L4).
+**The dog uses this fine-tune** (`models/vamos_L_merged`, since November 2026). It was
+trained on 21,507 frames of the simulated building. Frames where no path was usable
+went from 15.5% to 5.5%. An older adapter failed Gate D (see *Prompt* below).
+It has only seen this one building, so it still has to be trained on real
+camera frames (`docs/spec.md`, L4). It did not move the sidestep to the model:
+the LiDAR rules still steer round obstacles.
 
 | Step | Command | Env | Time |
 |---|---|---|---|
@@ -33,10 +35,9 @@ the camera can first see the floor and cut where the path leaves the image.
 Each frame keeps two prompts: `prompt`, whose goal is that path's end
 (hindsight), and `map_prompt`, the projector's goal, which is what the live
 stack sends. Only clean runs are used: arrived, with no collision, no handle
-contact and no person contact. `collect.py` drives with `--crowd oblivious
---planner map`, the setup the 2026-10 dataset was collected with, not
-`run_building`'s PoC defaults: the label is the path walked, and CE-RRT\*
-walks a different one round people.
+contact and no person contact. `collect.py` drives with the live
+defaults (`--crowd aware --planner cerrt`). The older 2026-10 dataset was
+collected with `--crowd oblivious --planner map`.
 
 **Prompt.** `train_lora.py` and `evaluate.py` use `map_prompt` by default
 (`--prompt hindsight` for the other). The hindsight prompt hands the model
