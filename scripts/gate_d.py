@@ -70,7 +70,7 @@ def served_model(url):
         return None
 
 
-def drive(route, seed, vamos, url, log_dir, crowd="oblivious", planner="map"):
+def drive(route, seed, vamos, url, log_dir, crowd="oblivious", planner="map", extra=()):
     """One run. Returns its parsed summary; the raw output goes to a log.
 
     A candidate run first checks the server is still up. The first campaign
@@ -88,7 +88,7 @@ def drive(route, seed, vamos, url, log_dir, crowd="oblivious", planner="map"):
            "--pedestrians", str(PEDESTRIANS), "--seed", str(seed),
            "--auto-confirm", "--no-video", "--crowd", crowd, "--planner", planner]
     if vamos:
-        cmd += ["--vamos", "--vamos-url", url, "--vlm-latency", str(VLM_LATENCY)]
+        cmd += ["--vamos", "--vamos-url", url, "--vlm-latency", str(VLM_LATENCY), *extra]
     else:
         cmd += ["--no-vamos"]   # VAMOS is run_building's default; the baseline is map-only
     t0 = time.time()
@@ -167,6 +167,10 @@ def main():
                          "planning/ce_rrt.py). Gate D still compares the arms; the "
                          "planner's own effect is this campaign against one without it")
     ap.add_argument("--vamos-url", default="http://127.0.0.1:8009")
+    ap.add_argument("--vamos-gate", choices=["full", "line", "off"], default="full",
+                    help="ablation, candidate arm only: see run_building --vamos-gate")
+    ap.add_argument("--no-vamos-lane", action="store_true",
+                    help="ablation, candidate arm only: see run_building --no-vamos-lane")
     ap.add_argument("--jobs", type=int, default=4, help="map-only runs at a time")
     # One: the server answers one request at a time anyway, and at two
     # (5-beam search on MPS) it died a third of the way through a campaign.
@@ -185,6 +189,8 @@ def main():
         args.routes, args.seeds = prev["routes"], prev["seeds"]
         args.crowd = prev.get("crowd", "oblivious")
         args.planner = prev.get("planner", "map")
+        args.vamos_gate = prev.get("vamos_gate", "full")
+        args.no_vamos_lane = not prev.get("vamos_lane", True)
         kept = {(r["arm"], r["route"], r["seed"]): r for r in prev["runs"] if usable(r)}
 
     if not server_up(args.vamos_url):
@@ -215,6 +221,11 @@ def main():
         print(f"resuming: {len(kept)} complete runs kept, "
               f"{2 * len(pairs) - len(kept)} to drive")
 
+    extra = (["--vamos-gate", args.vamos_gate] if args.vamos_gate != "full" else []) \
+        + (["--no-vamos-lane"] if args.no_vamos_lane else [])
+    if extra:
+        print(f"ABLATION, not a Gate D result: {' '.join(extra)}")
+
     def job(pool, k, vamos):
         """The kept result, if this run finished cleanly last time; else drive it."""
         prev = kept.get(("vamos" if vamos else "map", *k))
@@ -223,7 +234,7 @@ def main():
             f.set_result(prev)
             return f
         return pool.submit(drive, *k, vamos, args.vamos_url, log_dir, args.crowd,
-                           args.planner)
+                           args.planner, extra)
 
     t0 = time.time()
     with ThreadPoolExecutor(args.jobs) as base_pool, \
@@ -322,6 +333,7 @@ def main():
         "routes": args.routes, "seeds": args.seeds, "pedestrians": PEDESTRIANS,
         "crowd": args.crowd, "planner": args.planner,
         "vlm_latency": VLM_LATENCY, "model": model,
+        "vamos_gate": args.vamos_gate, "vamos_lane": not args.no_vamos_lane,
         **({"model_end": model_end} if model_end not in (None, model) else {}),
         "passed": passed,
         "kpis": [{"id": k, "name": n, "map": b, "vamos": c,

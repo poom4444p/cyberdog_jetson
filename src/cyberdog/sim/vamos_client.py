@@ -125,17 +125,28 @@ def _rnd(path):
     return [[round(a, 3), round(b, 3)] for a, b in path]
 
 
+GATES = ("full", "line", "off")
+
+
 class VamosPolicy:
     """Asks the VLM for paths, scores them, returns the winner in map frame."""
 
     def __init__(self, cam, is_free, dream=None, url=DEFAULT_URL, num_samples=5,
-                 timeout=120, sample=False, affordance=None, frame_log=None, floor=None):
+                 timeout=120, sample=False, affordance=None, frame_log=None, floor=None,
+                 gate="full"):
         self.cam = cam
         # FrameLog or None; the record of the call deliver() will judge next
         # (one call at a time: the brain never asks while one is running).
         self.frame_log, self.floor = frame_log, floor
         self.frame_rec = None
         self.is_free = is_free          # (x, y) -> bool, stands in for the affordance MLP
+        # Ablation (--vamos-gate), never for a real dog. "full": both filters.
+        # "line": traversable() only. "off": neither, every path goes through.
+        if gate not in GATES:
+            raise ValueError(f"gate must be one of {GATES}, not {gate!r}")
+        self.gate = gate
+        if gate != "full":
+            dream = None
         self.dream = dream              # dreaming.Dream, or None for geometry only
         # (paths, pose) -> one class name per path ("walkable", "caution",
         # "not walkable") or None where it cannot say; None is no affordance
@@ -333,7 +344,7 @@ class VamosPolicy:
         self.verdicts = [(p, None, "behind") for p in spent]
 
         # Cheap test first: no sense imagining a path already through a wall.
-        walkable = [p for p in paths if self.traversable(p)]
+        walkable = [p for p in paths if self.gate == "off" or self.traversable(p)]
         self.stats["rejected"] += len(paths) - len(walkable)
         self.verdicts += [(p, None, "off-map") for p in paths if p not in walkable]
 

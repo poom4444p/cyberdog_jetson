@@ -66,7 +66,7 @@ from cyberdog.sim.sensing.perception import (INF, LiveClearance, free_destinatio
                                              line_clear)
 from cyberdog.sim.sensing.tracking import (CLEAR_R, MAX_RADIUS, MIN_RADIUS, MISS_R,
                                            NEAR_R, Tracker, closest_approach, conflict)
-from cyberdog.sim.vamos_client import TICK_MS, ahead
+from cyberdog.sim.vamos_client import GATES, TICK_MS, ahead
 
 START_LOCATION = "main entrance"
 # Where go2_board's odometry starts in the map frame, with --robot go2_board:
@@ -1850,7 +1850,10 @@ class Run:
                  affordance_shadow=None, autolabel=None, aware=False, planner="map",
                  track_log=None, robot=None, cloud_log=None, frame_log=None, puddles=0, puddle_at=(),
                  floor_guard=None, fg_latency=fguard.LATENCY, fg_see=fguard.SEE_D,
-                 fg_miss=0.0, speaker=None, listener=None):
+                 fg_miss=0.0, speaker=None, listener=None, vamos_gate="full",
+                 vamos_lane=True):
+        self.vamos_gate, self.vamos_lane = vamos_gate, vamos_lane
+        self.steer = {"ticks": 0, "vamos": 0, "held": 0}   # who set the target: see main()
         self.robot = robot or MujocoRobot(scene, start_xy=start_xy, start_yaw=start_yaw,
                                           start_z=levels.floor_z(START_FLOOR))
         self.cam = load_camera_config()
@@ -2257,7 +2260,7 @@ class Run:
                             sample=self.vamos_sample, num_samples=self.vamos_samples,
                             affordance=(lambda ps, pose: self.judge_candidates(live, ps, pose))
                             if self.vamos_affordance else None,
-                            frame_log=self.frame_log, floor=floor)
+                            frame_log=self.frame_log, floor=floor, gate=self.vamos_gate)
             if not p.available():
                 raise SystemExit(f"FAILED BY vamos: server is not answering on {url} -- "
                                  "start vendor/VAMOS/server/vlm_server.py first, "
@@ -4359,10 +4362,14 @@ class Run:
                         and not pass_shift
                         and not leaving_narrow(self.narrow_last, (x, y))
                         and not self.door_near(gates, (x, y), DOOR_MAP_D))
+            self.steer["ticks"] += 1
+            self.steer["vamos"] += on_vamos
             if on_vamos:
                 tx, ty = path_target(rest, (x, y))
-                if i > 0:                                # held near the lane: see LANE_TOL
+                if i > 0 and self.vamos_lane:            # held near the lane: see LANE_TOL
+                    asked_for = (tx, ty)
                     tx, ty = in_lane((tx, ty), waypoints[i - 1], waypoints[i])
+                    self.steer["held"] += (tx, ty) != asked_for
             elif offset:
                 # Nothing VAMOS offered survived the gate, but the goal has been
                 # moved clear of what the sensor found, so steer at that rather
@@ -5336,6 +5343,13 @@ def main():
                     help="with --vamos or --shadow: the affordance network judges each "
                          "VAMOS candidate from the LiDAR elevation patch and rejects what "
                          "it calls not walkable, before the safety gate (spec L5 s4)")
+    ap.add_argument("--vamos-gate", choices=GATES, default="full",
+                    help="ablation, twin only: full (the default) keeps both filters on "
+                         "VAMOS's paths, line keeps traversable() and drops the safety "
+                         "gate and its slowing down, off drops both")
+    ap.add_argument("--no-vamos-lane", action="store_true",
+                    help="ablation, twin only: do not hold VAMOS's target within LANE_TOL "
+                         "of the map's lane")
     ap.add_argument("--vamos-steer", default=None, metavar="TEXT",
                     help="with --vamos or --shadow: a preference in plain language added "
                          "after the goal in every VAMOS prompt, e.g. \"Keep to the left "
@@ -5405,6 +5419,11 @@ def main():
         args.vamos = not (args.shadow or args.autolabel)
     if args.vamos_affordance and not (args.vamos or args.shadow):
         ap.error("--vamos-affordance judges VAMOS's candidates; it needs --vamos or --shadow")
+    if args.vamos_gate != "full" or args.no_vamos_lane:
+        if args.robot != "twin":
+            ap.error("--vamos-gate and --no-vamos-lane take safety away: --robot twin only")
+        if not args.vamos:
+            ap.error("--vamos-gate and --no-vamos-lane need --vamos")
     if args.vamos_steer is not None and not (args.vamos or args.shadow):
         ap.error("--vamos-steer goes into the VAMOS prompt; it needs --vamos or --shadow")
     try:
@@ -5482,6 +5501,7 @@ def main():
               vlm_latency=args.vlm_latency, vamos_sample=args.vamos_sample,
               vamos_samples=args.vamos_samples, vamos_affordance=args.vamos_affordance,
               vamos_steer=args.vamos_steer,
+              vamos_gate=args.vamos_gate, vamos_lane=not args.no_vamos_lane,
               handle=handle if args.handle else None,
               affordance_shadow=args.affordance_shadow, autolabel=args.autolabel,
               robot=robot, puddles=args.puddles, puddle_at=args.puddle_at,
@@ -5616,6 +5636,10 @@ def main():
             where = (" (on the VAMOS worker, off the control tick)" if run.real_time
                      else " (on the control tick)")
             print(f"  {p.dream_summary()}{where}")
+    if args.vamos:
+        st = run.steer
+        print(f"VAMOS STEER: {st['vamos']} of {st['ticks']} ticks, {st['held']} of them held "
+              f"to the lane; gate {args.vamos_gate}, lane {'off' if args.no_vamos_lane else 'on'}")
     if args.vamos or args.shadow:
         v = run.vlm
         k = max(v["answers"], 1)
