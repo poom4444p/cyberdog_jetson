@@ -265,7 +265,7 @@ def main():
 
     policy = VamosPolicy(cam, is_free=lambda x, y: True, url=args.url)
     if not policy.available():
-        raise SystemExit(f"VAMOS server is not answering on {args.url} (main README, step 6)")
+        raise SystemExit(f"VAMOS server is not answering on {args.url} (docs/setup.md, step 6)")
     todo = frames(Path(args.data), args.limit, args.seed)
     print(f"{len(todo)} frames ({sum(s['detour'] for s in todo)} detours) -> {args.url}")
 

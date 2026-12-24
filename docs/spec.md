@@ -1,12 +1,11 @@
-# Cyberdog Blind Navigation — PoC Development Skill
+# Cyberdog Blind Navigation — PoC Design Specification
 ## Map-Grounded VAMOS + RDog + CE-RRT* | Zero-Hardware Proof of Concept
 
 ---
 
-## 0. How to Use This File
+## 0. Scope and Principles
 
-- **Audience:** coding agent / developer starting the PoC.
-- **Golden rule:** build every layer against **mocks first**, then swap in real modules one at a time. Never debug two untested layers at once.
+- **Build order:** build every layer against **mocks first**, then swap in real modules one at a time. Never debug two untested layers at once.
 - **Scope (PoC):** a closed-loop *"go to the library"* demo running in a **digital twin** (synthetic camera/LiDAR/pose), with the real VAMOS model in the loop. **No robot hardware required.**
 - **Out of scope (later phases):** real Cyberdog locomotion wiring, real LiDAR rig, physical Smart Handle, blind-user trials.
 - **Design principle:** *AI proposes, simple code disposes.* All safety-critical decisions are deterministic rules; all open-world understanding lives in AI modules.
@@ -29,6 +28,7 @@
    *Revised (Oct 2026):* this rule used to read "stairs are never traversed". Blind people do use stairs, and a guide dog's job is to make them safe, not to forbid them. So a floor change may now use the stairs as a **deliberate transfer, like the lift ride**, and only when (a) the lift is out of service or does not serve the floor, or (b) the lift route is both **2× and 30 m longer** than the stairs route (`STAIRS_RATIO`, `STAIRS_EXTRA_M`). It is never taken silently: the dog **asks twice** — when it is about to set off for the stairs (why not the lift, how many steps, up or down, which hand the rail is on; no means the lift), and again **stopped at the first step** — then goes at a third of corridor pace, announcing every landing and the last step. `--no-stairs` restores the old rule. A floor neither can reach is unreachable, and the honest answer is to say so.
    *Refusing to move is not the answer either.* Asked for a place inside a no-go zone, the robot walks to the nearest safe point outside it — the corridor by the stairs — and the arrival announcement says plainly that this is as close as it goes. Answer the question that was asked; decline only the part that is unsafe.
 1. **Map decides WHERE** (3D map + Behavior Layer + A*), **VLM decides HOW** (VAMOS local paths), **rules decide WHEN TO STOP**.
+   *Revised (Nov 2026):* VAMOS is too slow (1.8 s an answer) and its paths are too close together to go round an obstacle. So the LiDAR rules steer round obstacles, and VAMOS suggests the path within 0.30 m of the route.
 2. **VAMOS requires a goal pixel pointer** → solved by the **Checkpoint Projector** (pinhole projection of an intermediate destination 2–4 m ahead on the map route). Pure geometry, zero AI.
 3. **One PaliGemma 2 3B backbone, multiple LoRA adapters:** `nav` (VAMOS paths), `goal` (instruction → endpoint pixel), `intent` (free-form voice → slots), `describe` (optional terrain captions).
 4. **Affordance MLP** trained in Isaac Lab (elevation + position + heading → traversability prob); **confidence gate rejects < 0.5**. The gate is fed by a **safety factor**, not a raw traversability score: the robot imagines driving each candidate with its own controller and noise, and the factor is P(no collision) × clearance margin. Judge the plan the robot would execute, not the line the VLM drew.
@@ -129,6 +129,8 @@ Cyberdog Executes → haptic/audio feedback loop
 6. Add `goal` adapter (instruction → endpoint pixel) as second LoRA on same backbone.
 
 **PoC stub:** zero-shot checkpoint is acceptable for first closed-loop test; fine-tune is the upgrade.
+
+**Revised (Nov 2026):** a second fine-tune, on frames of the present building and with the prompt that the dog really sends, is what the dog uses now (`scripts/vamos/README.md`). Training on real camera frames is still to do. The decision it replaces:
 
 **Decision (2026-10-14): steps 5–6 are deferred to the hardware phase; the PoC ships with base VAMOS.** Fine-tuning on the twin's rendered frames teaches the model the twin, not the building: the frames are synthetic and the labels are the twin's own walked paths. The one adapter trained (`scripts/vamos/README.md`) did not lower goal-pixel error with the live prompt (0.231 → 0.230), drew near-straight lines to the prompt's goal, and failed Gate D on D2 and D3 (`docs/dreaming_safety_kpis.md`, 2026-10-11). The training and scoring code stays in `scripts/vamos/`; it is re-run on real camera frames from the brain rig, which is the data a fine-tune is worth doing on.
 

@@ -272,7 +272,7 @@ case "${1:-}" in
     case "$POSE" in
       lio) on_board "$BOARD_PY -c 'import small_gicp'" > /dev/null 2>&1 || {
                echo "POSE=lio (the default): small_gicp is not in ~/go2env on the board"
-               echo "  install its wheel there (HANDOFF / scripts/hil/README.md), or run with POSE=sim"
+               echo "  install its wheel there (scripts/hil/README.md), or run with POSE=sim"
                exit 1; } ;;
       sim) ;;
       *) echo "POSE=$POSE: lio or sim"; exit 2 ;;

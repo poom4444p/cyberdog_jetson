@@ -301,7 +301,7 @@ def test_no_need_leads_to_the_stairs_or_the_lift():
 
 
 # --- what the Gemma parser was for on the dog, as rules ----------------------
-# Gemma does not fit on the J4012 next to VAMOS (README, "Not on the J4012"),
+# Gemma does not fit on the J4012 next to VAMOS (docs/setup.md, "Not on the J4012"),
 # so what it read that the rules did not is in the rules now.
 
 @pytest.mark.parametrize("said, place, nickname", [

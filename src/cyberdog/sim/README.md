@@ -705,8 +705,8 @@ were measured first, and none of them was binding in any of the three failures.
   against 83 s map-only) and could not on the 1.45 m boxes (0 runs for 4). Its
   +/-0.25 m spread makes it a measurement of the corridor as much as of the
   model: a turn wider than its 2 m horizon is still the map's to make. Spec
-  L4 s5, the LoRA fine-tune, was tried on the twin's frames, failed Gate D, and
-  is deferred to real frames in the hardware phase (`scripts/vamos/README.md`).
+  L4 s5, the LoRA fine-tune, failed Gate D at first; the second one
+  passed it (2026-11-23) and is what the dog uses (`scripts/vamos/README.md`).
 - `--vamos` is reproducible only with `--vlm-latency` fixed: the client asks
   for beam search, so the same frame gives the same paths, but without a fixed
   latency answers land at the call's measured time, which varies.
